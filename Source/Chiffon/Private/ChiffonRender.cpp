@@ -357,7 +357,7 @@ bool ChiffonSameSolverInputs(const FChiffonFrame& A, const FChiffonFrame& B)
 		A.PreviewGrabNeighbors != B.PreviewGrabNeighbors) return false;
 #endif
 	return A.bUseMorphTargets == B.bUseMorphTargets && A.CpuMorphs == B.CpuMorphs && A.SolverMode == B.SolverMode && A.AsyncCompute == B.AsyncCompute && A.PoseFrame == B.PoseFrame && A.PoseSerial == B.PoseSerial && A.Transform.Equals(B.Transform)
-		&& A.BoneRows == B.BoneRows && A.Groups == B.Groups
+		&& A.BoneRows == B.BoneRows && A.Groups == B.Groups && A.WindTravel == B.WindTravel
 		&& A.Capsules == B.Capsules && A.CollisionRules == B.CollisionRules
 		&& A.bBendConstraints == B.bBendConstraints && A.bColored == B.bColored && A.bSoftColored == B.bSoftColored && A.Iterations == B.Iterations
 		&& A.bCoarseToFineStretch == B.bCoarseToFineStretch && A.MaxStretchIterations == B.MaxStretchIterations && A.CapsulePushOutIterations == B.CapsulePushOutIterations
@@ -804,6 +804,14 @@ bool AddSkinningPasses(FComputeContext& Context, FChiffonWork& Work)
 #endif
 #if !UE_BUILD_SHIPPING
 	const FChiffonProfileMarks Profile = BeginChiffonProfile(GraphBuilder, State, Work, MeasuredEarly, VertexCount);
+#endif
+#if WITH_EDITOR
+	// A preview overlay rebuilds the render proxy without changing the simulated mesh.
+	if (State.bPreviewOverlayRecreated)
+	{
+		State.MeshIdentity = Mesh;
+		State.bPreviewOverlayRecreated = false;
+	}
 #endif
 	const bool bReset = State.VertexCount != VertexCount || State.LODIndex != LODIndex
 		|| State.MeshIdentity != Mesh || !State.ParticlePositions.IsValid();

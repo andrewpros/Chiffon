@@ -74,6 +74,30 @@ bool FChiffonEditorIssuesTest::RunTest(const FString& Parameters)
 	CheckRows(TEXT("Overload warning stays outside Performance and suppresses the all-clear"), 1, 0);
 	Editor.PreviewGuardWarning = FText::GetEmpty();
 	CheckRows(TEXT("Warnings disappear after repair"), 0, 0);
+	Editor.UnboundFollowVertices = 0;
+	Editor.Deformer->Settings.Add(Editor.Setting);
+	Editor.Deformer->bAllowUnsimulatedMeshCollision = false;
+	Editor.Setting->bCollideWithBodySections = false;
+	CheckRows(TEXT("No request when card is off"), 0, 0);
+	Editor.Setting->bCollideWithBodySections = true;
+	CheckRows(TEXT("Solver blocks collision without changing the card"), 1, 1);
+	auto* Other = NewObject<UChiffonSetting>(Editor.Deformer);
+	Other->Mode = EChiffonCardMode::SoftBody;
+	Other->bCollideWithBodySections = true;
+	Editor.Deformer->Settings.Add(Other);
+	TestEqual(TEXT("Both affected cards counted"), Editor.CountBlockedCollisions(), 2);
+	CheckRows(TEXT("One shared solver warning"), 1, 1);
+	Other->bEnabled = false;
+	TestEqual(TEXT("Disabled cards excluded"), Editor.CountBlockedCollisions(), 1);
+	Editor.Setting->Mode = EChiffonCardMode::Follow;
+	CheckRows(TEXT("Followers excluded"), 0, 0);
+	Editor.Setting->Mode = EChiffonCardMode::Simulate;
+	Editor.Deformer->bAllowUnsimulatedMeshCollision = true;
+	Editor.Deformer->MeshPushOutIterations = 0;
+	CheckRows(TEXT("Zero mesh passes also disables contact"), 1, 1);
+	Editor.Deformer->MeshPushOutIterations = 1;
+	CheckRows(TEXT("Enabled solver clears the warning"), 0, 0);
+	TestTrue(TEXT("Card selection retained"), Editor.Setting->bCollideWithBodySections);
 	return !HasAnyErrors();
 }
 #endif

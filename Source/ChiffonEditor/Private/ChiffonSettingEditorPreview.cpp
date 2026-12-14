@@ -1,4 +1,5 @@
 #include "ChiffonSettingEditorPrivate.h"
+#include "ChiffonCookGeometry.h"
 
 #define LOCTEXT_NAMESPACE "ChiffonSettingEditor"
 
@@ -230,8 +231,79 @@ void FChiffonSettingEditor::PlaceSoftRegionAtHover()
 	Setting->PostEditChange();
 }
 
+void FChiffonSettingEditor::DrawSkinCollisionMesh(FPrimitiveDrawInterface* PDI) const
+{
+	const auto& Data = Cache->Data;
+	const int32 Base = Data.RenderToParticle.Num();
+	if (!PreviewComponent || Base != Data.CpuSkin.Positions.Num() || Cache->LOD != LOD) return;
+	const bool bAnimated = View == EChiffonMaskView::Model || IsMotionPreview();
+	TArray<FMatrix44f> Bones;
+	if (bAnimated) PreviewComponent->GetCurrentRefToLocalMatrices(Bones, LOD);
+	TArray<FVector3f> Points = Data.CpuSkin.Positions;
+	if (bAnimated && Deformer->bUseMorphTargetsForSimulation)
+	{
+		for (const auto& Pair : Data.CpuSkin.Morphs)
+		{
+			const float Weight = GetPreviewMorph(Pair.Key);
+			if (Weight == 0) continue;
+			const auto& M = Pair.Value;
+			for (int32 I = 0; I < M.Vertices.Num(); ++I)
+				if (Points.IsValidIndex(M.Vertices[I])) Points[M.Vertices[I]] += Weight * M.Deltas[I];
+		}
+	}
+	Points.Append(Data.BodyPositions);
+	TBitArray<> Ready(false, Points.Num());
+	const FTransform World = bAnimated ? PreviewComponent->GetComponentTransform() : FTransform::Identity;
+	auto Vertex = [&](int32 V)
+	{
+		if (!Ready[V])
+		{
+			Ready[V] = true;
+			const bool bBody = V >= Base;
+			const auto& Ranges = bBody ? Data.BodyWeightRanges : Data.CpuSkin.Ranges;
+			const int32 Index = bBody ? V - Base : V;
+			if (!Bones.IsEmpty() && Ranges.IsValidIndex(Index))
+			{
+				const FIntPoint Range = Ranges[Index];
+				FVector3f Skinned = FVector3f::ZeroVector;
+				float Sum = 0;
+				for (int32 K = 0; K < Range.Y; ++K)
+				{
+					const int32 I = Range.X + K;
+					const uint32 Packed = bBody ? 0 : Data.CpuSkin.Influences[I];
+					const int32 Bone = bBody ? Data.BodyBones[I] : int32(Packed >> 16);
+					const float W = bBody ? Data.BodyWeights[I] : (Packed & 65535u) / 65535.f;
+					if (!Bones.IsValidIndex(Bone)) continue;
+					Skinned += FVector3f(Bones[Bone].TransformPosition(Points[V])) * W;
+					Sum += W;
+				}
+				if (Sum > 0) Points[V] = Skinned / Sum;
+			}
+			Points[V] = FVector3f(World.TransformPosition(FVector(Points[V])));
+		}
+		return FVector(Points[V]);
+	};
+	TSet<uint64> Drawn;
+	for (const auto& Face : Data.Topology.Faces)
+	{
+		const bool bBody = Face.X >= uint32(Base);
+		if (!bBody && Face.W != 0) continue;
+		const FLinearColor Color = bBody ? FLinearColor(1.f, .35f, .04f) : FLinearColor(.02f, .85f, 1.f);
+		for (int32 K = 0; K < 3; ++K)
+		{
+			const int32 A = Face[K], B = Face[(K + 1) % 3];
+			bool bDrawn;
+			Drawn.Add(ChiffonCook::EdgeKey(A, B), &bDrawn);
+			if (!bDrawn && Points.IsValidIndex(A) && Points.IsValidIndex(B))
+				PDI->DrawLine(Vertex(A), Vertex(B), Color, SDPG_Foreground);
+		}
+	}
+}
+
 void FChiffonSettingEditor::DrawOverlay(FPrimitiveDrawInterface* PDI)
 {
+	if (Deformer && Deformer->bShowSkinCollisionMesh && Cache && !bCacheProblem && RebuildDueTime == 0 && bMeshValid)
+		DrawSkinCollisionMesh(PDI);
 	if (IsWindArrowVisible())
 	{
 		const auto& Bounds = PreviewComponent->Bounds;
@@ -466,6 +538,7 @@ FVector FChiffonSettingEditor::AdvancePreviewWind(float DeltaSeconds)
 
 void FChiffonSettingEditor::TickPreview(float DeltaSeconds)
 {
+	TickHighlight(DeltaSeconds);
 	const FVector PreviewWind = AdvancePreviewWind(DeltaSeconds);
 	UChiffonDeformerInstance* Instance = GetPreviewDeformerInstance();
 	if (!Instance || !IsWindArrowVisible()) bEditingWind = false;

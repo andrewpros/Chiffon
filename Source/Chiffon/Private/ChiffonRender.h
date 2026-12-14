@@ -42,6 +42,9 @@ struct FChiffonRenderState
 	uint32 VertexCount = 0;
 	int32 LODIndex = INDEX_NONE;
 	const void* MeshIdentity = nullptr;
+#if WITH_EDITOR
+	bool bPreviewOverlayRecreated = false;
+#endif
 	uint64 LastFrame = MAX_uint64;
 	bool bReleased = false;
 	mutable FCriticalSection ExecutionMutex;

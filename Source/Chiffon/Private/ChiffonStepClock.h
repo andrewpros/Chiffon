@@ -7,6 +7,7 @@ struct FChiffonStepPlan
 {
 	static constexpr double NominalStep = 1.0 / 60.0;
 	int32 Count = 0;
+	float WindStartPhase = 0;
 	float Step = float(NominalStep);
 	float FirstVelocityScale = 1;
 	double FrameDelta = 0;
@@ -28,6 +29,7 @@ struct FChiffonStepClock
 {
 	double Remainder = 0;
 	float LastStep = float(FChiffonStepPlan::NominalStep);
+	double WindPhase = 0;
 
 	FChiffonStepPlan Advance(float DeltaSeconds, int32 MaxUpdates)
 	{

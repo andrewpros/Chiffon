@@ -119,6 +119,39 @@ bool FChiffonRangePickTest::RunTest(const FString& Parameters)
 	Editor.DuplicateSwing(Editor.Setting.Get());
 	if (!TestNotNull(TEXT("Copied soft body selected"), Editor.Setting.Get())) return false;
 	TestEqual(TEXT("Copy retains the authored wind response"), Editor.Setting->WindResponse, 0.65f);
+
+	Editor.SwingFilter = INDEX_NONE;
+	auto AddFollower = [&Editor]()
+	{
+		auto* Follower = NewObject<UChiffonSetting>(Editor.Deformer);
+		Follower->Mode = EChiffonCardMode::Follow;
+		Follower->FollowTarget = 0;
+		return Editor.Deformer->Settings.Add(Follower);
+	};
+	const int32 FirstFollow = AddFollower();
+	const int32 SecondFollow = AddFollower();
+	Editor.RefreshSwingList();
+	Editor.SelectSwing(1);
+	for (int32 Tab = 0; Tab < 4; ++Tab)
+	{
+		Editor.SetActiveTab(Tab);
+		const EChiffonMaskView PreviousView = Editor.View;
+		Editor.SelectSwing(FirstFollow);
+		TestTrue(TEXT("Follow shows bindings"), Editor.ActiveTab == 0 && Editor.View == EChiffonMaskView::Selection);
+		Editor.SelectSwing(SecondFollow);
+		Editor.SetView(EChiffonMaskView::Model);
+		Editor.SelectSwing(1);
+		TestTrue(TEXT("Cloth restores its tab and view after multiple followers"),
+			Editor.Setting == Old && Editor.ActiveTab == Tab && Editor.View == PreviousView);
+	}
+	Editor.SetActiveTab(2);
+	Editor.SetView(EChiffonMaskView::SkinWeight);
+	Editor.SwingFilter = int32(EChiffonCardMode::Follow);
+	Editor.RefreshSwingList();
+	Editor.SwingFilter = int32(EChiffonCardMode::SoftBody);
+	Editor.RefreshSwingList();
+	TestTrue(TEXT("Filtering back to Soft Body restores the tab and manual view"),
+		Editor.ActiveTab == 2 && Editor.View == EChiffonMaskView::SkinWeight);
 	return !HasAnyErrors();
 }
 #endif

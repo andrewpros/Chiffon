@@ -227,6 +227,7 @@ uint32 TopologySignature(const FChiffonCookedData& Cook, const FChiffonCookTopol
 	HashArray(Cook.RenderNormalGroups);
 	for (const auto& Binding : Cook.Followers) Hash = FCrc::TypeCrc32(Binding.Vertices.X, Hash);
 	HashArray(Cook.RenderTriangles);
+	HashArray(Cook.SkinTriangles);
 	HashArray(Cook.Triangles);
 	HashArray(Cook.BodyTriangles);
 	// Both reflected constraint records consist entirely of 32-bit fields.
@@ -297,6 +298,25 @@ bool FChiffonCookedData::HasRuntimeTopology(int32 NumGroups) const
 		Topology.Signature == TopologySignature(*this, Topology, NumGroups);
 }
 
+bool FChiffonCookedData::GatherSkinTriangles(TArray<FIntVector>& Out) const
+{
+	Out.Reset();
+	TSet<int32> FollowVertices;
+	for (const auto& Binding : Followers) FollowVertices.Add(Binding.Vertices.X);
+	for (const FIntVector& Triangle : RenderTriangles)
+	{
+		bool bUnsimulated = true;
+		for (int32 K = 0; K < 3; ++K)
+		{
+			const int32 V = Triangle[K];
+			if (!RenderToParticle.IsValidIndex(V)) return false;
+			bUnsimulated &= RenderToParticle[V] == INDEX_NONE && !FollowVertices.Contains(V);
+		}
+		if (bUnsimulated) Out.Add(Triangle);
+	}
+	return true;
+}
+
 bool FChiffonCookedData::BuildTopology(int32 NumGroups, FChiffonCookTopology& Out) const
 {
 	FChiffonCookTopology Built;
@@ -306,20 +326,23 @@ bool FChiffonCookedData::BuildTopology(int32 NumGroups, FChiffonCookTopology& Ou
 	if (!RenderTriangles.IsEmpty())
 	{
 		if (RenderUV.Num() != RenderToParticle.Num()) return false;
-		TSet<int32> FollowVertices;
-		for (const auto& Binding : Followers) FollowVertices.Add(Binding.Vertices.X);
+		TArray<FIntVector> Original;
+		if (SkinTriangles.IsEmpty() && !GatherSkinTriangles(Original)) return false;
+		for (const FIntVector& T : SkinTriangles.IsEmpty() ? Original : SkinTriangles)
+		{
+			for (int32 K = 0; K < 3; ++K)
+				if (!RenderToParticle.IsValidIndex(T[K]) || RenderToParticle[T[K]] != INDEX_NONE) return false;
+			Built.Faces.Emplace(T.X, T.Y, T.Z, 0);
+		}
 		Built.CornerRanges.Init(FIntPoint(0, 0), RenderUV.Num());
 		for (const FIntVector& Triangle : RenderTriangles)
 		{
-			bool bUnsimulated = true;
 			for (int32 Corner = 0; Corner < 3; ++Corner)
 			{
 				const int32 Vertex = Triangle[Corner];
 				if (!RenderToParticle.IsValidIndex(Vertex)) return false;
 				++Built.CornerRanges[Vertex].Y;
-				bUnsimulated &= RenderToParticle[Vertex] == INDEX_NONE && !FollowVertices.Contains(Vertex);
 			}
-			if (bUnsimulated) Built.Faces.Emplace(Triangle.X, Triangle.Y, Triangle.Z, 0);
 		}
 		// Use each range as its own write cursor, then restore its starting offset.
 		int32 NumCorners = 0;

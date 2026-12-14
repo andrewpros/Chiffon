@@ -1,0 +1,24 @@
+{
+	"added": {
+		"default.ChiffonDeformer.bStylizedWind": "True",
+		"type.ChiffonDeformer.bStylizedWind": "bool",
+		"default.ChiffonDeformer.WindWaveStrength": "0.500000",
+		"type.ChiffonDeformer.WindWaveStrength": "float",
+		"default.ChiffonDeformer.WindWaveFrequency": "1.000000",
+		"type.ChiffonDeformer.WindWaveFrequency": "float",
+		"default.ChiffonDeformer.WindWavelength": "30.000000",
+		"type.ChiffonDeformer.WindWavelength": "float",
+		"default.ChiffonDeformer.bSkinReduction": "False",
+		"default.ChiffonDeformer.SkinReductionPercent": "70.000000",
+		"default.ChiffonDeformer.SkinReductionMethod": "Collapse",
+		"type.ChiffonDeformer.bSkinReduction": "bool",
+		"type.ChiffonDeformer.SkinReductionPercent": "float",
+		"type.ChiffonDeformer.SkinReductionMethod": "EChiffonReductionMethod"
+	},
+	"versions": {
+		"version.ChiffonDeformer": {
+			"from": "7B37E6C12A2845DC95E908D6468FCBD2 3",
+			"to": "7B37E6C12A2845DC95E908D6468FCBD2 5"
+		}
+	}
+}

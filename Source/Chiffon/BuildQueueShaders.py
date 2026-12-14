@@ -46,7 +46,7 @@ def write(name, contents):
 
 names = ["CJ_COMPACT_COLLISION", "CJ_CANDIDATE_CACHE", "CJ_EARLY_STIFFNESS", "CJ_FUSE_CONTACTS"]
 sim = expand(source / "ChiffonSimulation.usf")
-scalars = re.compile(r"^(uint|float|float3) (\w+);[ \t]*$", re.M)
+scalars = re.compile(r"^(uint|float|float3|float4) (\w+);[ \t]*$", re.M)
 fields = scalars.findall(sim)
 cb = "cbuffer Frame : register(b0) {\n" + "".join(
     f" {t} {n} : packoffset(c{i});\n" for i, (t, n) in enumerate(fields)) + "};\n"
@@ -75,6 +75,10 @@ with tempfile.TemporaryDirectory(dir=output) as temp:
                         "-DCHIFFON_CONTACT_SLOTS=12", "-DCHIFFON_EDGE_CONTACT_SLOTS=4", "-DCHIFFON_EDGE_MAX_CANDIDATES=256",
                         *args, source / "ChiffonQueueSkin.usf" if p == SKIN_PASS else work / "Solver.hlsl",
                         "-Fo", binary, "-Fc", asm, "-Qstrip_debug"], check=True)
+        # The dedicated queue binds only b0. A missed global otherwise produces a
+        # second constant buffer and fails pipeline creation at first dispatch.
+        if re.search(r"^; .*?\bcbuffer\b.*?\bcb[1-9]\d*\s+1\s*$", asm.read_text(), re.M):
+            raise ValueError(f"Unexpected constant buffer in pass {p}, check frame parameter types")
         bindings = []
         for name, kind, slot in re.findall(r"^; (\w+)\s+(?:texture|UAV)\s+.*?\s+([tu])(\d+)\s+1\s*$", asm.read_text(), re.M):
             if int(slot) >= 32:

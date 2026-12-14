@@ -3,6 +3,7 @@
 #include "ChiffonCookGeometry.h"
 #include "ChiffonProxy.h"
 #include "ChiffonRemesh.h"
+#include "ChiffonSkinReduction.h"
 #include "ChiffonSettingEditor.h"
 #include "Editor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -50,6 +51,12 @@ bool Prepare(UChiffonDeformer* Deformer, UChiffonCookCache* Cache, FChiffonCookM
 		}
 	}
 	for (FName Slot : Cache->BodyMaterialSlots) HashString(Slot.ToString());
+	HashBytes(&Deformer->bSkinReduction, sizeof(Deformer->bSkinReduction));
+	if (Deformer->bSkinReduction)
+	{
+		HashBytes(&Deformer->SkinReductionPercent, sizeof(Deformer->SkinReductionPercent));
+		HashBytes(&Deformer->SkinReductionMethod, sizeof(Deformer->SkinReductionMethod));
+	}
 	HashBytes(&CookVersion, sizeof(CookVersion)); HashBytes(&Cache->WeldTolerance, sizeof(float));
 	for (const auto* Input : { &Mesh, &Body })
 	{
@@ -162,6 +169,7 @@ bool UChiffonCookLibrary::BuildCache(UChiffonDeformer* Deformer, UChiffonCookCac
 			}
 		}
 	}
+	if (!BuildChiffonSkinReduction(*Deformer, Data, Error)) return false;
 	if (!Data.BuildTopology(Settings.Num(), Data.Topology))
 	{
 		Error = TEXT("Invalid cloth topology after building the simulation mesh");

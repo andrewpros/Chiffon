@@ -27,6 +27,12 @@ TSharedRef<IDetailCustomization> FChiffonSettingDetails::MakeInstance()
 	return MakeShared<FChiffonSettingDetails>();
 }
 
+bool FChiffonSettingDetails::HasBlockedCollision(const UChiffonDeformer* Owner, const UChiffonSetting* Card)
+{
+	return Owner && Card && Card->IsSimulated() && Card->bCollideWithBodySections &&
+		(!Owner->bAllowUnsimulatedMeshCollision || Owner->MeshPushOutIterations <= 0);
+}
+
 void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 {
 	TArray<TWeakObjectPtr<UObject>> Objects;
@@ -286,6 +292,32 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	// Unsimulated parts, the Body Mesh and Collide With Groups are targets in both modes.
 	// Cloth CCD and Edge Contacts are costly refinements of cloth contacts, so they sit under Advanced.
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bCollideWithBodySections));
+	const FSimpleDelegate Navigate = OpenSolver;
+	Collision.AddCustomRow(LOCTEXT("BlockedCollisionFilter", "Unsimulated mesh collision"))
+	.Visibility(TAttribute<EVisibility>::CreateLambda([Setting, Owner]()
+	{
+		return HasBlockedCollision(Owner.Get(), Setting.Get()) ? EVisibility::Visible : EVisibility::Collapsed;
+	}))
+	.WholeRowContent()
+	[
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 3)
+		[
+			SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FLinearColor(1.f, 0.75f, 0.3f))
+			.Text_Lambda([Owner]()
+			{
+				return Owner.IsValid() && Owner->bAllowUnsimulatedMeshCollision
+					? LOCTEXT("BlockedMeshIterations", "Mesh Contact Push-Out Iterations is zero. This collision is inactive.")
+					: LOCTEXT("BlockedUnsimulated", "Allow Unsimulated Mesh Collision is off in Solver. This collision is inactive.");
+			})
+		]
+		+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left).Padding(0, 0, 0, 4)
+		[
+			SNew(SButton).Text(LOCTEXT("OpenCollisionSolver", "Open Solver Settings"))
+			.Visibility(Navigate.IsBound() ? EVisibility::Visible : EVisibility::Collapsed)
+			.OnClicked_Lambda([Navigate]() { Navigate.ExecuteIfBound(); return FReply::Handled(); })
+		]
+	];
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollision));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bSelfCollisionInLightweightMode));
 	Collision.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, bContinuousCollisionDetection), UChiffonSetting::StaticClass(), NAME_None, EPropertyLocation::Advanced).IsEnabled(HasClothTargets);

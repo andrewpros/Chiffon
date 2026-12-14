@@ -8812,3 +8812,220 @@ msgctxt "ChiffonSolverDetails,QualityRowTip"
 msgid "Sets the substeps and iteration counts below at once. Custom = the counts were changed by hand. Swings that override a count keep their own value."
 msgstr "Sets the substeps and iteration counts below at once. Custom = the counts were changed by hand. Swings that override a count keep their own value."
 
+
+#. Key:	ChiffonDeformer:bSkinReduction
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bSkinReduction [BoolProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:bSkinReduction [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:bSkinReduction"
+msgid "Skin Reduction"
+msgstr "Skin Reduction"
+
+#. Key:	ChiffonDeformer:bSkinReduction
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bSkinReduction [BoolProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:bSkinReduction [BoolProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:bSkinReduction"
+msgid "Simplify collision surfaces at cook time for unsimulated parts and the separate Body Mesh. All swings share the result."
+msgstr "Simplify collision surfaces at cook time for unsimulated parts and the separate Body Mesh. All swings share the result."
+
+#. Key:	ChiffonDeformer:SkinReductionPercent
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:SkinReductionPercent [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:SkinReductionPercent [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:SkinReductionPercent"
+msgid "Reduction (%)"
+msgstr "Reduction (%)"
+
+#. Key:	ChiffonDeformer:SkinReductionPercent
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:SkinReductionPercent [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:SkinReductionPercent [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:SkinReductionPercent"
+msgid "Target percentage of skin triangles to remove. Open boundaries and small pieces may limit reduction."
+msgstr "Target percentage of skin triangles to remove. Open boundaries and small pieces may limit reduction."
+
+#. Key:	ChiffonDeformer:SkinReductionMethod
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:SkinReductionMethod [EnumProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:SkinReductionMethod [EnumProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:SkinReductionMethod"
+msgid "Reduction Method"
+msgstr "Reduction Method"
+
+#. Key:	ChiffonDeformer:SkinReductionMethod
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:SkinReductionMethod [EnumProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:SkinReductionMethod [EnumProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:SkinReductionMethod"
+msgid "Collapse Edges keeps source vertices. Remesh also redistributes edges between those vertices to improve triangle shape."
+msgstr "Collapse Edges keeps source vertices. Remesh also redistributes edges between those vertices to improve triangle shape."
+
+#. Key:	ChiffonDeformer:bShowSkinCollisionMesh
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bShowSkinCollisionMesh [BoolProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:bShowSkinCollisionMesh [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:bShowSkinCollisionMesh"
+msgid "Show Skin Collision Mesh"
+msgstr "Show Skin Collision Mesh"
+
+#. Key:	ChiffonDeformer:bShowSkinCollisionMesh
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bShowSkinCollisionMesh [BoolProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:bShowSkinCollisionMesh [BoolProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:bShowSkinCollisionMesh"
+msgid "Preview cooked surfaces even when collision is off. Cyan shows unsimulated parts and orange shows the separate Body Mesh."
+msgstr "Preview cooked surfaces even when collision is off. Cyan shows unsimulated parts and orange shows the separate Body Mesh."
+
+#. Key:	SkinTriangleCounts
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(57)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(57)
+msgctxt "ChiffonSettingEditor,SkinTriangleCounts"
+msgid "Skin triangles {0} / {1}    Body Mesh {2} / {3}"
+msgstr "Skin triangles {0} / {1}    Body Mesh {2} / {3}"
+
+#. Key:	ChiffonDeformer:bStylizedWind
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bStylizedWind [BoolProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:bStylizedWind [BoolProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:bStylizedWind"
+msgid "Stylized Wind"
+msgstr "Stylized Wind"
+
+#. Key:	ChiffonDeformer:bStylizedWind
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bStylizedWind [BoolProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:bStylizedWind [BoolProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:bStylizedWind"
+msgid "Add traveling waves to cloth and hair in preview and in the level. Requires wind."
+msgstr "Add traveling waves to cloth and hair in preview and in the level. Requires wind."
+
+#. Key:	ChiffonDeformer:WindWaveStrength
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindWaveStrength [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WindWaveStrength [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:WindWaveStrength"
+msgid "Wave Strength"
+msgstr "Wave Strength"
+
+#. Key:	ChiffonDeformer:WindWaveStrength
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindWaveStrength [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WindWaveStrength [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:WindWaveStrength"
+msgid "Peak wave acceleration relative to steady wind. Zero keeps only the steady wind."
+msgstr "Peak wave acceleration relative to steady wind. Zero keeps only the steady wind."
+
+#. Key:	ChiffonDeformer:WindWaveFrequency
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindWaveFrequency [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WindWaveFrequency [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:WindWaveFrequency"
+msgid "Wave Frequency (Hz)"
+msgstr "Wave Frequency (Hz)"
+
+#. Key:	ChiffonDeformer:WindWaveFrequency
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindWaveFrequency [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WindWaveFrequency [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:WindWaveFrequency"
+msgid "Wave cycles per second. Higher values make the fabric flutter faster."
+msgstr "Wave cycles per second. Higher values make the fabric flutter faster."
+
+#. Key:	ChiffonDeformer:WindWavelength
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindWavelength [FloatProperty DisplayName meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WindWavelength [FloatProperty DisplayName meta-data]
+msgctxt "UObjectDisplayNames,ChiffonDeformer:WindWavelength"
+msgid "Wavelength (cm)"
+msgstr "Wavelength (cm)"
+
+#. Key:	ChiffonDeformer:WindWavelength
+#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:WindWavelength [FloatProperty ToolTip meta-data]
+#: /Script/Chiffon.ChiffonDeformer:WindWavelength [FloatProperty ToolTip meta-data]
+msgctxt "UObjectToolTips,ChiffonDeformer:WindWavelength"
+msgid "Distance for one wave along the cloth. Try the length from root to tip for an S curve."
+msgstr "Distance for one wave along the cloth. Try the length from root to tip for an S curve."
+
+#. Key:	SwingHighlightLabel
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(21)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(21)
+msgctxt "ChiffonSettingEditor,SwingHighlightLabel"
+msgid "Highlight"
+msgstr "Highlight"
+
+#. Key:	SwingHighlightTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(22)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(22)
+msgctxt "ChiffonSettingEditor,SwingHighlightTip"
+msgid "Show the selected swing on the model. Mask views keep their own colors."
+msgstr "Show the selected swing on the model. Mask views keep their own colors."
+
+#. Key:	SwingHighlightOff
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(30)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(30)
+msgctxt "ChiffonSettingEditor,SwingHighlightOff"
+msgid "Off"
+msgstr "Off"
+
+#. Key:	SwingHighlightTemporary
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(32)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(32)
+msgctxt "ChiffonSettingEditor,SwingHighlightTemporary"
+msgid "Temporary"
+msgstr "Temporary"
+
+#. Key:	SwingHighlightTemporaryTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(33)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(33)
+msgctxt "ChiffonSettingEditor,SwingHighlightTemporaryTip"
+msgid "Highlight for 1.5 seconds. Click the same swing to show it again."
+msgstr "Highlight for 1.5 seconds. Click the same swing to show it again."
+
+#. Key:	SwingHighlightAlways
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(35)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(35)
+msgctxt "ChiffonSettingEditor,SwingHighlightAlways"
+msgid "Always"
+msgstr "Always"
+
+#. Key:	SwingHighlightAlwaysTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(36)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorHighlight.cpp(36)
+msgctxt "ChiffonSettingEditor,SwingHighlightAlwaysTip"
+msgid "Keep the selected swing highlighted in Model view."
+msgstr "Keep the selected swing highlighted in Model view."
+
+#. Key:	IssueBlockedCollision
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(35)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(35)
+msgctxt "ChiffonSettingEditor,IssueBlockedCollision"
+msgid "Unsimulated part collision is disabled by Solver. Affected swings: {0}."
+msgstr "Unsimulated part collision is disabled by Solver. Affected swings: {0}."
+
+#. Key:	OpenBlockedSolver
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(36)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(36)
+msgctxt "ChiffonSettingEditor,OpenBlockedSolver"
+msgid "Open Solver Settings"
+msgstr "Open Solver Settings"
+
+#. Key:	OpenBlockedSolverTip
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(36)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingEditorIssues.cpp(36)
+msgctxt "ChiffonSettingEditor,OpenBlockedSolverTip"
+msgid "Show the solver setting that prevents these collisions."
+msgstr "Show the solver setting that prevents these collisions."
+
+#. Key:	BlockedCollisionFilter
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(296)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(296)
+msgctxt "ChiffonSettingDetails,BlockedCollisionFilter"
+msgid "Unsimulated mesh collision"
+msgstr "Unsimulated mesh collision"
+
+#. Key:	BlockedMeshIterations
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(310)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(310)
+msgctxt "ChiffonSettingDetails,BlockedMeshIterations"
+msgid "Mesh Contact Push-Out Iterations is zero. This collision is inactive."
+msgstr "Mesh Contact Push-Out Iterations is zero. This collision is inactive."
+
+#. Key:	BlockedUnsimulated
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(311)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(311)
+msgctxt "ChiffonSettingDetails,BlockedUnsimulated"
+msgid "Allow Unsimulated Mesh Collision is off in Solver. This collision is inactive."
+msgstr "Allow Unsimulated Mesh Collision is off in Solver. This collision is inactive."
+
+#. Key:	OpenCollisionSolver
+#. SourceLocation:	Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(316)
+#: Plugins/Chiffon/Source/ChiffonEditor/Private/ChiffonSettingDetails.cpp(316)
+msgctxt "ChiffonSettingDetails,OpenCollisionSolver"
+msgid "Open Solver Settings"
+msgstr "Open Solver Settings"

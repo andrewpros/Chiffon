@@ -98,6 +98,8 @@ public:
 	static bool SetChiffonSimulationBlend(USkinnedMeshComponent* Component, float Alpha, float BlendTimeSeconds = 0.f);
 
 #if WITH_EDITOR
+	/** Rebuild only the preview scene proxy while keeping the current simulation and its history. */
+	void UpdatePreviewOverlay(TFunctionRef<void()> Update);
 	/** Opt in to asynchronous snapshots of the displayed vertices for viewport hit testing. */
 	void SetPreviewPress(int32 Group, const FVector4f& Sphere);
 	void SetPreviewGrabPickingEnabled(bool bEnabled);
@@ -151,6 +153,7 @@ private:
 	void CapturePreviewGrab(struct FChiffonFrame& Frame);
 	uint64 ComparisonRun = 0, ComparisonFrame = MAX_uint64;
 	int32 ComparisonStep = INDEX_NONE, ComparisonCount = ChiffonComparisonMaxFrames;
+	bool bUpdatingPreviewOverlay = false;
 	bool bCollectPreviewPerformance = false;
 	bool bValidateEarly = false;
 	uint64 ValidationPoseQpc = 0;

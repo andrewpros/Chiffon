@@ -4,16 +4,18 @@
 #define LOCTEXT_NAMESPACE "ChiffonSettingEditor"
 
 /** Details of the listed categories of a setting only. Motion keeps its preset rows. */
-class FChiffonCategoryDetails : public IDetailCustomization
+class FChiffonCategoryDetails : public FChiffonSettingDetails
 {
 public:
-	explicit FChiffonCategoryDetails(TArray<FName> InKeep) : Keep(MoveTemp(InKeep)) {}
+	FChiffonCategoryDetails(TArray<FName> InKeep, FSimpleDelegate Navigate) : Keep(MoveTemp(InKeep))
+	{
+		OpenSolver = MoveTemp(Navigate);
+	}
 
 	virtual void CustomizeDetails(IDetailLayoutBuilder& Layout) override
 	{
 		// Category names, order and the motion presets come from the setting's own customization.
-		Shared = FChiffonSettingDetails::MakeInstance();
-		Shared->CustomizeDetails(Layout);
+		FChiffonSettingDetails::CustomizeDetails(Layout);
 		// The layers have their own list, and the other swings are chosen by name.
 		Layout.HideProperty(Layout.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, MaskLayers)));
 		Layout.HideProperty(Layout.GetProperty(GET_MEMBER_NAME_CHECKED(UChiffonSetting, CollisionGroups)));
@@ -32,7 +34,6 @@ public:
 
 private:
 	TArray<FName> Keep;
-	TSharedPtr<IDetailCustomization> Shared;
 };
 
 void FChiffonSettingEditor::SetActiveTab(int32 Tab)
@@ -58,9 +59,9 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 		Args.bAllowSearch = false;
 		Args.bShowOptions = false;
 		const TSharedRef<IDetailsView> Details = PropertyModule.CreateDetailView(Args);
-		Details->RegisterInstancedCustomPropertyLayout(UChiffonSetting::StaticClass(), FOnGetDetailCustomizationInstance::CreateLambda([Keep]()
+		Details->RegisterInstancedCustomPropertyLayout(UChiffonSetting::StaticClass(), FOnGetDetailCustomizationInstance::CreateLambda([Keep, Navigate = FSimpleDelegate::CreateSP(this, &FChiffonSettingEditor::OpenCollisionSolver)]()
 		{
-			return MakeShared<FChiffonCategoryDetails>(Keep);
+			return MakeShared<FChiffonCategoryDetails>(Keep, Navigate);
 		}));
 		Details->SetObject(Setting);
 		return Details;

@@ -30,6 +30,16 @@ By default, vertices claimed by enabled swings are excluded, and only branches w
 
 In Python and the MCP ChiffonTools, pick candidates from the result of `detect_bone_chain_candidates` and pass them to `generate_swings_from_bone_chains`. Detect again if the target range changes.
 
+## Check the selected swing
+
+Use **Highlight** above the preview. In Model view, the selected region has a bright rim and the rest of the mesh is dimmed. The region includes pinned vertices. Mask views keep their own colors.
+
+- **Off** hides the highlight.
+- **Temporary** highlights the region for 1.5 seconds, fading over the last 0.5 seconds. Click the same swing to show it again.
+- **Always** follows the selected swing.
+
+The editor starts in **Temporary** each time you open it.
+
 ## Grab cloth in the preview
 
 1. In Model view, enable **With Cloth**. **Grab Cloth** is on by default.
@@ -58,6 +68,18 @@ The default radius of 0 cm grabs a single point. You can also enter a value in *
 | Motion → Wind Response | 1 for cloth, 0.2 for new soft bodies | Scales the selected swing |
 
 The two values multiply together. Both are saved in the asset and also scale level wind.
+
+### Stylized wind
+
+New deformers have **Stylized Wind** enabled by default under **Character**. Existing deformers keep their previous setting. Try **Wind** or **One gust** in the preview. Waves travel from the roots of cloth and hair toward the tips and move downwind across a hem. Save the asset to use the same settings with level wind and Blueprint overrides. The preview breeze itself is temporary.
+
+| Control | Default | How to tune it |
+| --- | --- | --- |
+| Wave Strength | 0.5 | Peak wave acceleration as a multiple of steady wind. Zero leaves only ordinary wind |
+| Wave Frequency (Hz) | 1.0 | Cycles per second. Lower it for slower motion |
+| Wavelength (cm) | 30 | Start near the root-to-tip length for an S curve. Try shorter wavelengths for short hair |
+
+Start with a 3 m/s side wind. Tune wavelength first, then strength. Check pin masks and travel limits if movement is too small. Pieces without a fully pinned vertex use height in the reference pose to propagate the wave. Soft bodies keep ordinary wind.
 
 ### Level wind
 
@@ -99,7 +121,21 @@ Build it by stacking layers such as height, distance from bones, and hand painti
 | Method | Collapse Edges | Choose Collapse Edges or Remesh |
 | Simulation Reduction | 25 % | Target share of simulated vertices to remove |
 
+The existing pin mask scales movement inertia, rotation inertia, steady wind and Stylized Wind. A value of 0 pins the particle, 0.5 halves the inertial shift, resisted angle and wind acceleration, and 1 gives full response. Gravity and damping stay unchanged.
+
+## Skin collision mesh reduction
+
+Open **Character → Body → Skin Reduction** on the left. This option defaults to off. At cook time each LOD simplifies unsimulated parts and the separate Body Mesh independently. All swings share the resulting surfaces. Render triangles and cloth particles stay unchanged.
+
+- **Reduction (%)** targets the percentage of triangles removed. Start with 70%. Zero keeps the original faces. Open boundaries and narrow pieces can limit reduction. The preview reports remaining and original triangle counts.
+- **Reduction Method** offers Collapse Edges and Remesh. Remesh also flips edges between retained vertices to improve triangle shape. Both methods keep the original skin weights. Same-mesh faces follow Use Morph Targets for Simulation. The separate Body Mesh follows bones only.
+- **Show Skin Collision Mesh** draws the cooked unsimulated parts in cyan and the separate Body Mesh in orange. This preview switch is temporary. Lower the reduction percentage if cloth starts to penetrate the surface.
+
+The preview also works with collision off. Enable **Allow Unsimulated Mesh Collision** for collision, and **Collide With Unsimulated Parts** on swings that should collide with the same mesh. Leave the latter off to use only the separate Body Mesh.
+
 ## Collision (per swing)
+
+You can edit **Collide With Unsimulated Parts** while the solver has this collision disabled. If an enabled swing requests it while **Allow Unsimulated Mesh Collision** is off or **Mesh Contact Push-Out Iterations** is zero, a warning appears under the checkbox. Choose **Open Solver Settings** to locate the blocking field. This leaves all settings unchanged. Issues shows the total number of affected swings.
 
 | Setting | Default | Effect |
 | --- | ---: | --- |

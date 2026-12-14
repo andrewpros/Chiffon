@@ -138,7 +138,7 @@ void PrepareSoftBody(uint P)
 void IntegrateSoftBody(uint P)
 {
 	if (P >= NumParticles || !Active(P) || SoftInvMass[P] <= 0) return;
-	float4 G = GroupData[Meta[P].y].Acceleration;
+	float4 G = ParticleAcceleration(P);
 	float Dt = FrameStep / GroupParams(P).w;
 	float3 X = SoftInterior[P].xyz;
 	float3 Prev = SoftPrevious[P].xyz;

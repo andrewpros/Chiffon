@@ -65,7 +65,7 @@ void UChiffonDeformer::OnCookEvent(UE::Cook::ECookEvent CookEvent, UE::Cook::FCo
 namespace
 {
 const FGuid ChiffonDeformerVersion(0x7B37E6C1, 0x2A2845DC, 0x95E908D6, 0x468FCBD2);
-FCustomVersionRegistration RegisterChiffonDeformerVersion(ChiffonDeformerVersion, 3, TEXT("ChiffonDeformer"));
+FCustomVersionRegistration RegisterChiffonDeformerVersion(ChiffonDeformerVersion, 5, TEXT("ChiffonDeformer"));
 }
 
 void UChiffonDeformer::Serialize(FArchive& Ar)
@@ -86,6 +86,18 @@ void UChiffonDeformer::Serialize(FArchive& Ar)
 	{
 		// Old packages can omit the previous false default. Load any saved override over it.
 		bLightweightMode = false;
+	}
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonDeformerVersion) < 4)
+	{
+		// Tagged packages can omit the old wave defaults. Explicit values load over these.
+		WindWaveStrength = 2.f;
+		WindWaveFrequency = 1.5f;
+		WindWavelength = 60.f;
+	}
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonDeformerVersion) < 5)
+	{
+		// Older packages omit the previous off default. A saved opt-in overrides it below.
+		bStylizedWind = false;
 	}
 	Super::Serialize(Ar);
 	if (bLegacySolverDefaults)

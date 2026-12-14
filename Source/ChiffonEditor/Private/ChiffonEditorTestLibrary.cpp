@@ -1,5 +1,8 @@
 #include "ChiffonEditorTestLibrary.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "IDetailsView.h"
+#include "PropertyPath.h"
 
 #include "Animation/AnimationAsset.h"
 #include "ChiffonDeformer.h"
@@ -90,6 +93,32 @@ bool UChiffonEditorTestLibrary::ToggleSolverComparison(UChiffonDeformer* Deforme
 	return true;
 }
 
+bool UChiffonEditorTestLibrary::SetPreviewCamera(UChiffonDeformer* Deformer, FVector Location, FRotator Rotation)
+{
+	auto* Editor = FindEditor(Deformer);
+	if (!Editor || !Editor->PreviewComponent) return false;
+	for (FEditorViewportClient* Client : GEditor->GetAllViewportClients())
+	{
+		if (Client->GetWorld() != Editor->PreviewComponent->GetWorld() || !Client->Viewport) continue;
+		Client->SetViewLocation(Location);
+		Client->SetViewRotation(Rotation);
+		return true;
+	}
+	return false;
+}
+
+bool UChiffonEditorTestLibrary::SetPreviewWind(UChiffonDeformer* Deformer, float Speed, FRotator Direction)
+{
+	auto* Editor = FindEditor(Deformer);
+	if (!Editor) return false;
+	Editor->bPreviewWind = Speed > 0.f;
+	Editor->WindSpeed = FMath::Clamp(Speed, 0.f, Editor->MaxWindSpeed);
+	Editor->WindRotation = Direction;
+	Editor->WindTime = 0.0;
+	Editor->GustRemaining = 0.f;
+	return true;
+}
+
 bool UChiffonEditorTestLibrary::SetMotionPreview(UChiffonDeformer* Deformer, int32 Mode, UAnimationAsset* Animation, float SwayAmplitude, float AnimationSpeed)
 {
 	FChiffonSettingEditor* Editor = FindEditor(Deformer);
@@ -130,7 +159,25 @@ bool UChiffonEditorTestLibrary::RunSwingAction(UChiffonDeformer* Deformer, const
 	{
 		return false;
 	}
-	if (Action == TEXT("Select")) { Editor->SelectSwing(Arg); }
+	if (Action == TEXT("Select")) { Editor->SelectSwing(Arg); Editor->TriggerHighlight(); }
+	else if (Action == TEXT("Highlight") && Arg >= 0 && Arg <= 2)
+	{
+		Editor->SetHighlightMode(static_cast<FChiffonSettingEditor::EHighlightMode>(Arg));
+	}
+	else if (Action == TEXT("ShowCollisionOption") && Editor->TabDetails[3])
+	{
+		Editor->TabDetails[3]->HighlightProperty(*FPropertyPath::Create(FindFProperty<FProperty>(
+			UChiffonSetting::StaticClass(), GET_MEMBER_NAME_CHECKED(UChiffonSetting, bCollideWithBodySections))));
+		for (TSharedPtr<SWidget> Parent = Editor->TabDetails[3]->GetParentWidget(); Parent; Parent = Parent->GetParentWidget())
+		{
+			if (Parent->GetType() == TEXT("SScrollBox"))
+			{
+				StaticCastSharedPtr<SScrollBox>(Parent)->ScrollToEnd();
+				break;
+			}
+		}
+	}
+	else if (Action == TEXT("OpenCollisionSolver")) { Editor->OpenCollisionSolver(); }
 	else if (Action == TEXT("Add")) { Editor->AddSwing(Arg); }
 	else if (Action == TEXT("Remove")) { Editor->RemoveSwing(Arg); }
 	else if (Action == TEXT("Move")) { Editor->MoveSwing(Arg / 100, Arg % 100); }

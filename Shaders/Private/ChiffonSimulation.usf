@@ -119,6 +119,8 @@ uint UseGroupBounds;
 StructuredBuffer<uint> GroupBoundsIn;
 RWStructuredBuffer<uint> GroupBoundsOut;
 float FrameStep;
+float4 WindTravel;
+float WindStartPhase;
 float FirstVelocityScale;
 float3 ComponentDelta;
 // Part of this frame's component turn applied by this tick (InertiaShift); TurnFriction.xyz holds each group's whole-frame turn.
@@ -158,6 +160,12 @@ float4 ParticleSkin(uint P)
 	return float4(W.x * SkinPositions[V.x].xyz + W.y * SkinPositions[V.y].xyz + W.z * SkinPositions[V.z].xyz, 1);
 }
 float Mask(uint P) { return asfloat(Meta[P].z); }
+// Only external wind follows the pin mask. Gravity and damping remain uniform.
+float4 ParticleAcceleration(uint P)
+{
+	uint G = Meta[P].y;
+	return GroupData[G].Acceleration + Mask(P) * GroupData[G].WindAcceleration;
+}
 // Area-weighted normal of a render vertex from its triangles at the skinned pose, turned to the mesh's normal side.
 float3 RenderSkinNormal(uint V)
 {
@@ -632,8 +640,9 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (I >= RangeCount) return;
 	uint P = SoftParticles[I];
 	if (InvMass(P) == 0) return;
-	float3 Shift = ComponentDelta * GroupData[Meta[P].y].Motion.x;
-	float3 Turn = GroupTurn(Meta[P].y);
+	float Weight = Mask(P);
+	float3 Shift = ComponentDelta * (GroupData[Meta[P].y].Motion.x * Weight);
+	float3 Turn = GroupTurn(Meta[P].y) * Weight;
 	SoftInterior[P].xyz = RotateByVector(SoftInterior[P].xyz, Turn) - Shift;
 	SoftPrevious[P].xyz = RotateByVector(SoftPrevious[P].xyz, Turn) - Shift;
 #elif CJ_PASS == CJ_PASS_SoftElastic
@@ -712,8 +721,21 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 #endif
 	if (I >= NumParticles || !Active(I)) return;
 	ShapeLambdas[NumConstraints + I] = 0; // Pose spring multiplier, reset once per substep.
-	float4 G = GroupData[Meta[I].y].Acceleration;
+	float4 G = ParticleAcceleration(I);
 	float Dt = FrameStep / GroupParams(I).w;
+	float4 Wave = GroupData[Meta[I].y].WindWave;
+	[branch] if (Wave.w > 0)
+	{
+		// Rest space prevents moving particles from feeding back into their own phase.
+		// Islands without a hard pin use height instead of the unreachable distance sentinel.
+		float3 Rest = RestPositions[I];
+		float Distance = PinDistances[I];
+		bool HasPin = Distance < 1.e19f;
+		float Path = (HasPin ? Distance : -Rest.z) + dot(Rest, WindTravel.xyz);
+		float Fade = HasPin ? saturate(Distance * Wave.w) : 1;
+		float Time = TickIndex < NumTicks ? TickIndex * FrameStep + (Substep + 1) * Dt : NumTicks * FrameStep;
+		G.xyz += Wave.xyz * (Mask(I) * Fade * sin(WindStartPhase + Time * WindTravel.w - Path * Wave.w));
+	}
 	float3 X = Positions[I].xyz;
 	float VelocityScale = TickIndex == 0 && Substep == 0 ? FirstVelocityScale : 1.0;
 	float3 Next = InvMass(I) == 0 ? Anchor(I) : X + (X - PreviousPositions[I].xyz) * VelocityScale * pow(saturate(1 - G.w), Dt * 60) + G.xyz * Dt * Dt;
@@ -1004,8 +1026,9 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	FrameTargets[I] = float4(Targets[I].xyz, 1);
 #elif CJ_PASS == CJ_PASS_InertiaShift // Inertia: keep free particles where they were in the world while the component moves (ComponentDelta = this part of the move).
 	if (I >= NumParticles || ResetState != 0 || InvMass(I) == 0) return;
-	float3 Shift = ComponentDelta * GroupData[Meta[I].y].Motion.x;
-	float3 Turn = GroupTurn(Meta[I].y);
+	float Weight = Mask(I);
+	float3 Shift = ComponentDelta * (GroupData[Meta[I].y].Motion.x * Weight);
+	float3 Turn = GroupTurn(Meta[I].y) * Weight;
 	if (all(Turn == 0))
 	{
 		Positions[I] -= float4(Shift, 0);

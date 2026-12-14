@@ -30,10 +30,16 @@ public:
 	static bool ShowTab(UChiffonDeformer* Deformer, const FString& Name);
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static bool ToggleSolverComparison(UChiffonDeformer* Deformer);
+	/** Positions the preview camera for repeatable front, side and back comparisons. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
+	static bool SetPreviewCamera(UChiffonDeformer* Deformer, FVector Location, FRotator Rotation);
+	/** Sets the transient preview breeze for repeatable wind captures. Zero speed stops it. */
+	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
+	static bool SetPreviewWind(UChiffonDeformer* Deformer, float Speed, FRotator Direction);
 	/** Sets the motion preview (Mode: 0 normal, 1 with cloth, 2 side by side). Animation may be null. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static bool SetMotionPreview(UChiffonDeformer* Deformer, int32 Mode, UAnimationAsset* Animation, float SwayAmplitude, float AnimationSpeed = 1.0f);
-	/** Runs a swing action: Select (Arg = index), Add (Arg = template index, -1 = empty), Remove (Arg = index), Move (Arg = from * 100 + insert before), Duplicate. */
+	/** Runs a swing action: Select (Arg = index), Highlight (0 off, 1 temporary, 2 always), ShowCollisionOption, OpenCollisionSolver, Add (Arg = template index, -1 = empty), Remove (Arg = index), Move (Arg = from * 100 + insert before), Duplicate. */
 	UFUNCTION(BlueprintCallable, Category="Chiffon|Test")
 	static bool RunSwingAction(UChiffonDeformer* Deformer, const FString& Action, int32 Arg);
 	/** Runs a mask action on the selected swing: Template (Arg = template index), PresetOn / PresetOff (Arg = mask source), Neutral, FromPresets, FixUnpinned, AddLayer (Arg = mask source), SelectLayer / Solo / RemoveLayer (Arg = layer index), MoveLayer (Arg = from * 100 + insert before), Fill (Arg = value * 100). */

@@ -139,7 +139,9 @@ struct FChiffonGroupMotionLimits
 struct FChiffonGroupFrame
 {
 	FVector4f Motion{0, 0, 0, 0}; // inertia, speed limit, capsule start and count
-	FVector4f Acceleration{0, 0, 0, 0}; // xyz and damping
+	FVector4f Acceleration{0, 0, 0, 0}; // gravity xyz and damping
+	FVector4f WindAcceleration{0, 0, 0, 0}; // steady wind before the particle pin mask
+	FVector4f WindWave{0, 0, 0, 0}; // peak acceleration xyz, radians per cm (zero disables)
 	FVector4f Constraints{0, 0, 0, 1}; // stretch, bend, pin distance, substeps
 	FChiffonGroupMotionLimits MotionLimits;
 	FObjectKey CapsuleAsset;
@@ -225,9 +227,17 @@ struct FChiffonFrame
 	float GetSimulationBlend() const { return FMath::IsNaN(SimulationBlend) ? 1.f : FMath::Clamp(SimulationBlend, 0.f, 1.f); }
 	int32 MaxUpdatesPerFrame = 1;
 	TSharedPtr<FChiffonFrameUpdateBudget> UpdateBudget;
+	FVector4f WindTravel{0, 0, 0, 0}; // downwind projection xyz, radians per second
 	FChiffonStepPlan AdvanceClock(FChiffonStepClock& Clock, float Delta) const
 	{
-		return UpdateBudget ? UpdateBudget->Advance(Clock, Delta, MaxUpdatesPerFrame) : Clock.Advance(Delta, MaxUpdatesPerFrame);
+		auto Plan = UpdateBudget ? UpdateBudget->Advance(Clock, Delta, MaxUpdatesPerFrame) : Clock.Advance(Delta, MaxUpdatesPerFrame);
+		// Only solved time advances the wave. Extra settling ticks hold the current phase.
+		Plan.WindStartPhase = float(Clock.WindPhase);
+		if (WindTravel.W > 0.f && Plan.Count > 0)
+		{
+			Clock.WindPhase = FMath::Fmod(Clock.WindPhase + double(WindTravel.W) * Plan.Count * Plan.Step, UE_DOUBLE_TWO_PI);
+		}
+		return Plan;
 	}
 	int32 Iterations = 1;
 	int32 MaxStretchIterations = -1;

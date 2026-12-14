@@ -17,6 +17,26 @@ FText FChiffonSettingEditor::GetSwingName(int32 Index) const
 	return Swing->SwingName.IsEmpty() ? FText::Format(LOCTEXT("SwingUnnamed", "Swing {0}"), Index + 1) : FText::FromString(Swing->SwingName);
 }
 
+void FChiffonSettingEditor::UpdateFollowTab()
+{
+	if (Setting && Setting->IsFollower())
+	{
+		if (TabBeforeFollow == INDEX_NONE)
+		{
+			TabBeforeFollow = ActiveTab;
+			ViewBeforeFollow = View;
+		}
+		ActiveTab = 0;
+		View = EChiffonMaskView::Selection;
+	}
+	else if (TabBeforeFollow != INDEX_NONE)
+	{
+		ActiveTab = TabBeforeFollow;
+		View = ViewBeforeFollow;
+		TabBeforeFollow = INDEX_NONE;
+	}
+}
+
 void FChiffonSettingEditor::SelectSwing(int32 Index, bool bForce)
 {
 	if (IsPickingRange() && Index != SelectedSwing) CancelRangePick();
@@ -31,10 +51,13 @@ void FChiffonSettingEditor::SelectSwing(int32 Index, bool bForce)
 		EndStroke();
 	}
 	SelectedSwing = NewSetting ? Index : INDEX_NONE;
-	if (NewSetting != Setting || bForce)
+	// Mode edits and undo can change the required panel without changing the selected object.
+	const bool bFollowChanged = (NewSetting && NewSetting->IsFollower()) != (TabBeforeFollow != INDEX_NONE);
+	if (NewSetting != Setting || bForce || bFollowChanged)
 	{
 		Setting = NewSetting;
-		if (Setting && Setting->IsFollower()) { ActiveTab = 0; View = EChiffonMaskView::Selection; }
+		TriggerHighlight();
+		UpdateFollowTab();
 		if (Setting)
 		{
 			Setting->SetFlags(RF_Transactional);
@@ -385,6 +408,11 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildSwingPanel()
 		.ListItemsSource(&SwingItems)
 		.SelectionMode(ESelectionMode::Single)
 		.OnGenerateRow_Raw(this, &FChiffonSettingEditor::MakeSwingRow)
+		.OnMouseButtonClick_Lambda([this](TSharedPtr<int32> Item)
+		{
+			// A second click on the selected row does not raise OnSelectionChanged.
+			if (Item && *Item == SelectedSwing) TriggerHighlight();
+		})
 		.OnSelectionChanged_Lambda([this](TSharedPtr<int32> Item, ESelectInfo::Type Info)
 		{
 			if (Info != ESelectInfo::Direct && Item)
@@ -394,7 +422,9 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildSwingPanel()
 		});
 	RefreshSwingList();
 
-	return MakePanel(
+	// Give the details tree its own viewport so HighlightProperty can scroll to a solver field.
+	return SNew(SBox).Padding(8.0f)
+	[
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
 		[
@@ -418,7 +448,7 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildSwingPanel()
 			+ SSegmentedControl<int32>::Slot(int32(EChiffonCardMode::SoftBody)).Text(CategoryName(EChiffonCardMode::SoftBody))
 			+ SSegmentedControl<int32>::Slot(int32(EChiffonCardMode::Follow)).Text(CategoryName(EChiffonCardMode::Follow))
 		]
-		+ SVerticalBox::Slot().AutoHeight()
+		+ SVerticalBox::Slot().FillHeight(0.5f)
 		[
 			SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.DarkGroupBorder"))).Padding(2.0f)[SwingList.ToSharedRef()]
 		]
@@ -436,7 +466,8 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildSwingPanel()
 				return Instance ? FText::FromString(Instance->GetExecutionStatus()) : LOCTEXT("NoSolverInstance", "No active cloth instance");
 			}))
 		]
-		+ SVerticalBox::Slot().AutoHeight()[CharacterDetails.ToSharedRef()]);
+		+ SVerticalBox::Slot().FillHeight(0.5f)[CharacterDetails.ToSharedRef()]
+	];
 }
 
 TSharedRef<SWidget> FChiffonSettingEditor::BuildFollowTargetMenu()

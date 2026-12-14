@@ -8,6 +8,8 @@ class FChiffonSettingDetails : public IDetailCustomization
 {
 public:
 	static TSharedRef<IDetailCustomization> MakeInstance();
+	static bool HasBlockedCollision(const class UChiffonDeformer* Owner, const class UChiffonSetting* Card);
+	FSimpleDelegate OpenSolver;
 	virtual void CustomizeDetails(IDetailLayoutBuilder& Layout) override;
 };
 

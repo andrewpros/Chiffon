@@ -826,21 +826,117 @@ bool FChiffonWindTest::RunTest(const FString& Parameters)
 	const auto Calm = Bindings.Capture(*Mesh, *Owner).Groups;
 	const FVector Wind(2, 0, 0);
 	Owner->WindMultiplier = 2.f;
+	TestTrue(TEXT("New deformers enable Stylized Wind"), Owner->bStylizedWind);
+	const auto Waves = Bindings.Capture(*Mesh, *Owner, Wind);
+	Owner->bStylizedWind = false;
 	const auto Groups = Bindings.Capture(*Mesh, *Owner, Wind).Groups;
-	TestEqual(TEXT("Global and card responses multiply"), Groups[0].Acceleration.X, 400.f);
-	TestEqual(TEXT("Second card gets half the force"), Groups[1].Acceleration.X, 200.f);
+	TestEqual(TEXT("Global and card responses multiply"), Groups[0].WindAcceleration.X, 400.f);
+	TestEqual(TEXT("Second card gets half the force"), Groups[1].WindAcceleration.X, 200.f);
 	TestEqual(TEXT("Gravity stays intact"), Groups[0].Acceleration.Z, Calm[0].Acceleration.Z);
 	TestEqual(TEXT("Damping stays intact"), Groups[0].Acceleration.W, Calm[0].Acceleration.W);
+	TestEqual(TEXT("Disabling Stylized Wind leaves no wave"), Groups[0].WindWave.W, 0.f);
+	Owner->bStylizedWind = true;
+	TestTrue(TEXT("Waves preserve steady acceleration"), Waves.Groups[0].WindAcceleration == Groups[0].WindAcceleration);
+	TestTrue(TEXT("Waves follow each response"), Waves.Groups[0].WindWave.X > 0.f &&
+		Waves.Groups[0].WindWave.X == 2.f * Waves.Groups[1].WindWave.X);
+	TestEqual(TEXT("Default wave strength"), Owner->WindWaveStrength, 0.5f);
+	TestEqual(TEXT("Wavelength in cm"), Waves.Groups[0].WindWave.W, UE_TWO_PI / 30.f);
+	TestTrue(TEXT("Still air is unchanged"), Bindings.Capture(*Mesh, *Owner).Groups == Calm);
+	Owner->WindWaveStrength = 0.f;
+	TestTrue(TEXT("Zero wave keeps steady wind"), Bindings.Capture(*Mesh, *Owner, Wind).Groups == Groups);
+	Owner->WindWaveStrength = 0.5f;
+	FChiffonStepClock Clock;
+	Waves.AdvanceClock(Clock, 1.f / 60.f);
+	TestEqual(TEXT("Paused solver holds phase"), Waves.AdvanceClock(Clock, 0.f).WindStartPhase, UE_TWO_PI / 60.f);
+	auto Faster = Waves;
+	Faster.WindTravel.W *= 2.f;
+	TestFalse(TEXT("Changing frequency invalidates queued work"), ChiffonSameSolverInputs(Waves, Faster));
 	Owner->WindMultiplier = 0;
 	TestTrue(TEXT("Global zero restores still air for all cards"), Bindings.Capture(*Mesh, *Owner, Wind).Groups == Calm);
 	Owner->WindMultiplier = 1;
 	Skirt->WindResponse = 0;
 	Mesh->SetWorldRotation(FRotator(0, 90, 0));
 	const auto Rotated = Bindings.Capture(*Mesh, *Owner, Wind).Groups;
-	TestTrue(TEXT("Zero response ignores wind"), Rotated[0].Acceleration == Calm[0].Acceleration);
-	TestTrue(TEXT("World wind follows component axes"), FMath::IsNearlyEqual(Rotated[1].Acceleration.Y, -100.f, 0.001f));
+	TestEqual(TEXT("Zero response ignores waves"), Rotated[0].WindWave.W, 0.f);
+	TestTrue(TEXT("Waves follow world direction"), Rotated[1].WindWave.Y < 0.f);
+	TestTrue(TEXT("Zero response ignores wind"), Rotated[0].WindAcceleration == Calm[0].WindAcceleration);
+	TestTrue(TEXT("World wind follows component axes"), FMath::IsNearlyEqual(Rotated[1].WindAcceleration.Y, -100.f, 0.001f));
 	Hair->bEnabled = false;
-	TestEqual(TEXT("Disabled cards receive no wind"), Bindings.Capture(*Mesh, *Owner, Wind).Groups[1].Acceleration.Y, 0.f);
+	TestEqual(TEXT("Disabled cards receive no wind"), Bindings.Capture(*Mesh, *Owner, Wind).Groups[1].WindAcceleration.Y, 0.f);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonTravelingWindTest, "Chiffon.Solver.WindTravel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FChiffonTravelingWindTest::RunTest(const FString& Parameters)
+{
+	// Two identical strips. Only the first receives a wave. Isolate the external force
+	// from constraints so its phase can be checked by subtracting the control strip.
+	constexpr int32 Side = 12;
+	constexpr int32 Count = Side * Side;
+	const auto Data = MakeOptimizationMesh(Side);
+	for (const auto& Rest : Data->RestPositions) Data->PinDistances.Add(-Rest.Z);
+	Data->PinDistances[Count - 1] = 1.e20f;
+	// Match phase and distance fade on the half-free and free rows.
+	Data->PinDistances[Side] = Data->PinDistances[3 * Side];
+	auto Configure = [](int32 Tick, FChiffonFrame& Frame, float& Dt)
+	{
+		// Start both solvers at rest. The CPU always skips integration on a reset.
+		Dt = Tick == 0 ? 0.f : 1.f / 60.f;
+		Frame.WindTravel = FVector4f(0, .5f, 0, UE_TWO_PI * 3.f);
+		for (auto& Card : Frame.Groups)
+		{
+			Card = FChiffonGroupFrame();
+			Card.Constraints = FVector4f(0, 0, 30, 1);
+			Card.Acceleration = FVector4f(0, 0, 0, 1);
+		}
+		Frame.Groups[0].WindAcceleration = FVector4f(360, 0, 0, 0);
+		Frame.Groups[0].WindWave = FVector4f(0, 360, 0, UE_TWO_PI / 6.f);
+	};
+	const auto GPU = RunOptimizationMesh(Data, 0, true, 0, 12, true, 0, false, false, {}, ELightweightTest::Standard, Configure);
+	if (!TestTrue(TEXT("GPU wind readback"), GPU.bOK && GPU.Particles.Num() == 12)) return false;
+	FChiffonCpuSkinData Skin;
+	for (uint32 P : Data->RenderToParticle)
+	{
+		Skin.Ranges.Emplace(Skin.Positions.Num(), 1);
+		Skin.Positions.Add(Data->RestPositions[P]);
+		Skin.Influences.Add(65535);
+	}
+	FChiffonFrame Pose;
+	Pose.Groups.SetNum(2);
+	Pose.bBendConstraints = false;
+	Pose.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
+	float Dt = 1.f / 60.f;
+	Configure(1, Pose, Dt);
+	TSharedPtr<const FChiffonCpuResult> CPU;
+	for (int32 Tick = 0; Tick < 12; ++Tick)
+	{
+		CPU = SolveChiffonCpu(*Data, Skin, {}, Pose, Dt, CPU.Get(), true, false, false);
+		if (!TestTrue(TEXT("CPU wind result"), CPU.IsValid())) return false;
+		const auto& Positions = GPU.Particles[Tick];
+		auto Offset = [&](int32 P) { return Positions[P].Y - Positions[Count + P].Y; };
+		TestEqual(TEXT("Root stays pinned"), Offset(0), 0.f);
+		TestTrue(TEXT("Unpinned fallback remains finite"), FMath::IsFinite(Offset(Count - 1)));
+		TestEqual(TEXT("Half mask scales the wave"), Offset(Side), .5f * Offset(3 * Side), .001f);
+		TestEqual(TEXT("Half mask scales steady wind"), Positions[Side].X, .05f * Tick, .001f);
+		TestEqual(TEXT("Free row gets full wind"), Positions[3 * Side].X, .1f * Tick, .001f);
+		TestEqual(TEXT("CPU steady wind matches GPU"), CPU->Positions[Side].X, Positions[Side].X, .001f);
+		for (int32 P : {Side, 3 * Side, 9 * Side, Count - 1})
+		{
+			TestEqual(TEXT("CPU and GPU wave displacement"), Offset(P), CPU->Positions[P].Y, .001f);
+		}
+		if (Tick == 2)
+		{
+			TestTrue(TEXT("Opposite lobes half a wavelength apart"), Offset(3 * Side) < -.1f && Offset(9 * Side) > .1f);
+		}
+		if (Tick == 10)
+		{
+			// Full damping makes the last displacement equal to acceleration times dt squared.
+			const auto& Prior = GPU.Particles[Tick - 1];
+			const float LastStep = Offset(3 * Side) - (Prior[3 * Side].Y - Prior[Count + 3 * Side].Y);
+			TestEqual(TEXT("Force reverses after half a period"), LastStep, .1f, .001f);
+		}
+	}
 	return !HasAnyErrors();
 }
 
@@ -1320,6 +1416,60 @@ FChiffonCpuSkinData MakeCpuTestSkin(const FChiffonSimulationData& Data)
 	}
 	return Skin;
 }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonPinInertiaTest, "Chiffon.Solver.PinInertia",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter | EAutomationTestFlags::NonNullRHI)
+bool FChiffonPinInertiaTest::RunTest(const FString& Parameters)
+{
+	// Independently measure translation along Z and rotation in XY. Keep gravity on both rows.
+	constexpr int32 Side = 12;
+	const auto Data = MakeOptimizationMesh(Side);
+	auto Configure = [](int32 Tick, FChiffonFrame& Frame, float& Dt)
+	{
+		Dt = Tick == 0 ? 0.f : 1.f / 60.f;
+		Frame.Transform = FTransform(FQuat(FVector::UpVector, Tick * .1), FVector(0, 0, Tick * 2.));
+		for (auto& Card : Frame.Groups)
+		{
+			Card = FChiffonGroupFrame();
+			Card.Constraints = FVector4f(0, 0, 30, 1);
+			Card.Acceleration = FVector4f(0, 0, -360, 1);
+			Card.Motion.X = .8f;
+			Card.MotionLimits.AngularInertia = .6f;
+		}
+	};
+	const auto GPU = RunOptimizationMesh(Data, 0, true, 0, 2, true, 0, false, false, {}, ELightweightTest::Standard, Configure);
+	if (!TestTrue(TEXT("Pin inertia readback"), GPU.bOK && GPU.Particles.Num() == 2)) return false;
+	FChiffonCpuSkinData Skin;
+	for (uint32 P : Data->RenderToParticle)
+	{
+		Skin.Ranges.Emplace(Skin.Positions.Num(), 1);
+		Skin.Positions.Add(Data->RestPositions[P]);
+		Skin.Influences.Add(65535);
+	}
+	FChiffonFrame Pose;
+	Pose.Groups.SetNum(2);
+	Pose.BoneRows = {FVector4f(1,0,0,0), FVector4f(0,1,0,0), FVector4f(0,0,1,0)};
+	TSharedPtr<const FChiffonCpuResult> CPU;
+	for (int32 Tick = 0; Tick < 2; ++Tick)
+	{
+		float Dt;
+		Configure(Tick, Pose, Dt);
+		CPU = SolveChiffonCpu(*Data, Skin, {}, Pose, Dt, CPU.Get(), true, false, false);
+		if (!TestTrue(TEXT("CPU inertia result"), CPU.IsValid())) return false;
+	}
+	for (int32 Row : {1, 2})
+	{
+		const int32 P = Side * Side + Row * Side;
+		const float Weight = Row == 1 ? .5f : 1.f;
+		const FQuat4f Turn(FVector3f(0, 0, 1), -.06f * Weight);
+		const FVector3f Drop(0, 0, 1.6f * Weight + .1f);
+		const FVector3f ExpectedGPU = Turn.RotateVector(FVector3f(GPU.Particles[0][P])) - Drop;
+		const FVector3f ExpectedCPU = Turn.RotateVector(Data->RestPositions[P]) - Drop;
+		TestTrue(TEXT("GPU scales translation and angle, preserving gravity"), FVector3f::Distance(FVector3f(GPU.Particles[1][P]), ExpectedGPU) < .001f);
+		TestTrue(TEXT("CPU scales translation and angle, preserving gravity"), FVector3f::Distance(CPU->Positions[P], ExpectedCPU) < .001f);
+	}
+	return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonRotationInertiaTest, "Chiffon.Solver.RotationInertia", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

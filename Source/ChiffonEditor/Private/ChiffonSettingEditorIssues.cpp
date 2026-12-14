@@ -2,6 +2,17 @@
 
 #define LOCTEXT_NAMESPACE "ChiffonSettingEditor"
 
+int32 FChiffonSettingEditor::CountBlockedCollisions() const
+{
+	int32 Count = 0;
+	if (Deformer)
+	{
+		for (const UChiffonSetting* Card : Deformer->Settings)
+			if (FChiffonSettingDetails::HasBlockedCollision(Deformer, Card)) ++Count;
+	}
+	return Count;
+}
+
 TArray<FChiffonSettingEditor::FIssueRule> FChiffonSettingEditor::BuildIssueRules()
 {
 	// Rules read the current editor state. Slate can check visibility without formatting messages.
@@ -20,6 +31,10 @@ TArray<FChiffonSettingEditor::FIssueRule> FChiffonSettingEditor::BuildIssueRules
 			LOCTEXT("FixUnpinned", "Pin Each Piece At Its Root"),
 			LOCTEXT("FixUnpinnedTip", "Adds a Distance From Piece Root layer (Minimum, pinned at 0 cm, free at 3 cm), or turns the existing one fully on. Choose how the root is found under the layer. Ctrl+Z undoes it."),
 			[this] { FixUnpinnedPieces(); } },
+		{ [this] { return CountBlockedCollisions() > 0; },
+			[this] { return FText::Format(LOCTEXT("IssueBlockedCollision", "Unsimulated part collision is disabled by Solver. Affected swings: {0}."), FText::AsNumber(CountBlockedCollisions())); },
+			LOCTEXT("OpenBlockedSolver", "Open Solver Settings"), LOCTEXT("OpenBlockedSolverTip", "Show the solver setting that prevents these collisions."),
+			[this] { OpenCollisionSolver(); } },
 		{ [this] { return bCacheProblem; }, [this] { return CacheStatus; },
 			LOCTEXT("IssueRebuild", "Rebuild"), LOCTEXT("RebuildNowTip", "Rebuilds the cook cache used by the preview now."),
 			[this] { RebuildPreviewCache(); } },
@@ -41,6 +56,24 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildIssuesBar()
 		+ SVerticalBox::Slot().AutoHeight().Padding(Line)
 		[
 			SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(16, 3))
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(STextBlock)
+				.Visibility_Lambda([this]()
+				{
+					return Deformer && Cache && !bCacheProblem && !RebuildDueTime && (Deformer->bSkinReduction || Deformer->bShowSkinCollisionMesh)
+						? EVisibility::Visible : EVisibility::Collapsed;
+				})
+				.Text_Lambda([this]()
+				{
+					if (!Cache) return FText::GetEmpty();
+					const auto& D = Cache->Data;
+					const int32 SkinCount = D.SkinTriangles.IsEmpty() ? D.OriginalSkinTriangleCount : D.SkinTriangles.Num();
+					return FText::Format(LOCTEXT("SkinTriangleCounts", "Skin triangles {0} / {1}    Body Mesh {2} / {3}"),
+						FText::AsNumber(SkinCount), FText::AsNumber(D.OriginalSkinTriangleCount),
+						FText::AsNumber(D.BodyTriangles.Num()), FText::AsNumber(D.OriginalBodyTriangleCount));
+				})
+			]
 			+ SWrapBox::Slot().VAlign(VAlign_Center)
 			[
 				SNew(STextBlock)

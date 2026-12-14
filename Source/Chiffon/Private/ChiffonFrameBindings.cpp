@@ -31,6 +31,19 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	// Directional wind pressure grows with speed squared. At 1 m/s the reference acceleration is 50 cm/s².
 	const FVector3f WindAcceleration(Frame.Transform.InverseTransformVector(WorldWindVelocity) *
 		(50.0 * WorldWindVelocity.Size() * FMath::Max(0.f, Deformer.WindMultiplier)));
+	FVector3f WaveAcceleration = FVector3f::ZeroVector;
+	float WaveNumber = 0.f;
+	if (Deformer.bStylizedWind && Deformer.WindWaveStrength > 0.f && !WindAcceleration.IsZero())
+	{
+		const FVector3f Direction = WindAcceleration.GetSafeNormal();
+		Frame.WindTravel = FVector4f(Direction * 0.5f, UE_TWO_PI * FMath::Clamp(Deformer.WindWaveFrequency, 0.1f, 5.f));
+		WaveNumber = UE_TWO_PI / FMath::Clamp(Deformer.WindWavelength, 5.f, 500.f);
+		// Lift across the flow keeps the wave visible even when the hem streams downwind.
+		const FVector3f Up = FVector3f(Frame.Transform.InverseTransformVector(FVector::UpVector)).GetSafeNormal();
+		const FVector3f Lift = Up - Direction * FVector3f::DotProduct(Up, Direction);
+		WaveAcceleration = (Direction + Lift * 0.6f).GetSafeNormal() *
+			(WindAcceleration.Size() * FMath::Min(Deformer.WindWaveStrength, 4.f));
+	}
 	Frame.TeleportDistance = Deformer.TeleportDistance;
 	Frame.TeleportAngle = FMath::DegreesToRadians(FMath::Clamp(Deformer.TeleportAngle, 0.f, 180.f));
 	if (BudgetFrame != GFrameCounter)
@@ -136,8 +149,11 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			Card.Constraints.X = 0;
 			Card.Constraints.Y = 0;
 		}
-		const FVector3f Acceleration = WindAcceleration * FMath::Max(0.f, Setting->WindResponse);
-		Card.Acceleration += FVector4f(Acceleration, 0.f);
+		Card.WindAcceleration = FVector4f(WindAcceleration * FMath::Max(0.f, Setting->WindResponse), 0.f);
+		if (WaveNumber > 0.f && Setting->WindResponse > 0.f && Setting->Mode == EChiffonCardMode::Simulate)
+		{
+			Card.WindWave = FVector4f(WaveAcceleration * Setting->WindResponse, WaveNumber);
+		}
 		auto& Binding = Groups[Group];
 		const UPhysicsAsset* Physics = Setting->PhysicsAssetOverride ? Setting->PhysicsAssetOverride.Get() : DefaultPhysics;
 		Card.CapsuleAsset = FObjectKey(Setting->bPhysicsAssetCollision ? Physics : nullptr);

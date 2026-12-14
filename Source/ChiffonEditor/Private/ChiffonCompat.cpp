@@ -646,6 +646,14 @@ bool FChiffonCompatLoadTest::RunTest(const FString& Parameters)
 					}
 				}
 			}
+			// Released samples predate the wave parameters and the default-on switch.
+			if ((Version == TEXT("v0_0_1") || Version == TEXT("v0_0_2")) && Name.StartsWith(TEXT("Character_")))
+			{
+				Expected.Add(TEXT("bStylizedWind"), TEXT("False"));
+				Expected.Add(TEXT("WindWaveStrength"), TEXT("2.000000"));
+				Expected.Add(TEXT("WindWaveFrequency"), TEXT("1.500000"));
+				Expected.Add(TEXT("WindWavelength"), TEXT("60.000000"));
+			}
 			// v0.0.1 omitted angular inertia. Version 7 must keep the old behavior even though new cards default to 0.5.
 			if (Version == TEXT("v0_0_1") && Name.StartsWith(TEXT("Character_")))
 			{

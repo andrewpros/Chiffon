@@ -3,6 +3,7 @@
 #include "ChiffonCpuSolver.h"
 #include "ChiffonFrameBindings.h"
 #if WITH_EDITOR
+#include "ComponentRecreateRenderStateContext.h"
 #endif
 #include "Misc/ScopeLock.h"
 #include "RenderingThread.h"
@@ -300,8 +301,34 @@ void UChiffonDeformerInstance::AllocateResources()
 	}
 }
 
+#if WITH_EDITOR
+void UChiffonDeformerInstance::UpdatePreviewOverlay(TFunctionRef<void()> Update)
+{
+	// SetOverlayMaterial and SetVertexColorOverride normally defer a proxy rebuild to end of frame.
+	// Scope that rebuild to this appearance change. The mesh, instance and LOD all stay the same.
+	check(IsInGameThread());
+	if (USkinnedMeshComponent* Component = SourceComponent.Get())
+	{
+		TGuardValue<bool> Guard(bUpdatingPreviewOverlay, true);
+		FComponentRecreateRenderStateContext Recreate(Component);
+		Update();
+		if (RenderState)
+		{
+			ENQUEUE_RENDER_COMMAND(ChiffonPreviewOverlayRecreated)(
+				[State = RenderState](FRHICommandListImmediate&)
+				{
+					State->bPreviewOverlayRecreated = true;
+				});
+		}
+	}
+}
+#endif
+
 void UChiffonDeformerInstance::ReleaseResources()
 {
+#if WITH_EDITOR
+	if (bUpdatingPreviewOverlay) return;
+#endif
 	CpuContext.Reset();
 	if (RenderState)
 	{

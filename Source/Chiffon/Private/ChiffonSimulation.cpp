@@ -84,13 +84,13 @@ ERDGPassFlags ResolveChiffonQueue(const FRDGBuilder& Graph, EChiffonAsyncCompute
 // Mirrors FChiffonGpuGroup in ChiffonGroups.ush. No UObject identities or C++ bools cross this boundary.
 struct FChiffonGpuGroup
 {
-	FVector4f Acceleration, Constraints, Motion, TurnFriction;
+	FVector4f Acceleration, Constraints, Motion, TurnFriction, WindAcceleration, WindWave;
 	FVector4f Backstop, Springs, TipVariation;
 	FVector4f SoftMaterial, SoftVolume, SoftLump;
 	float SoftLimit;
 	uint32 EdgeContacts, ContinuousContacts, Padding;
 };
-static_assert(sizeof(FChiffonGpuGroup) == 11 * 16);
+static_assert(sizeof(FChiffonGpuGroup) == 13 * 16);
 
 struct FChiffonGroupUpload
 {
@@ -124,6 +124,8 @@ static FRDGBufferSRVRef UploadGroups(FRDGBuilder& Graph, const FChiffonFrame& Fr
 
 		auto& Out = Packed.AddDefaulted_GetRef();
 		Out.Acceleration = Card.Acceleration;
+		Out.WindAcceleration = Card.WindAcceleration;
+		Out.WindWave = Card.WindWave;
 		Out.Constraints = Card.Constraints;
 		Out.Motion = Card.Motion;
 		if (!Upload.bCollision) Out.Motion.W = 0.f;
@@ -151,6 +153,7 @@ static void BindTipVariation(FRDGBuilder& Graph,
 	FChiffonSimulationCS::FParameters& Common)
 {
 	Common.HasTipVariation = Frame.HasTipVariation();
+	Common.RestPositions = Graph.CreateSRV(Graph.RegisterExternalBuffer(State.Static->RestPositions));
 	if (!Common.HasTipVariation)
 	{
 		Common.TipStrength = Graph.CreateSRV(Graph.RegisterExternalBuffer(State.Static->PinDistances));
@@ -159,7 +162,6 @@ static void BindTipVariation(FRDGBuilder& Graph,
 
 	const int32 Count = State.Data->Particles.Num();
 	auto* Output = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(float), Count), TEXT("Chiffon.TipStrength"));
-	Common.RestPositions = Graph.CreateSRV(Graph.RegisterExternalBuffer(State.Static->RestPositions));
 	Common.OutTipStrength = Graph.CreateUAV(Output);
 	Common.TipStrength = Graph.CreateSRV(Output);
 }
@@ -431,6 +433,8 @@ void FChiffonSolverRecorder::BindFrame(FRDGBufferRef SkinPositions, FRDGBufferRe
 	Common.NormalSigns = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->NormalSigns));
 	Common.ResetState = bReset || bTeleport || !bEnabled; Common.FrameStep = Plan.Step; Common.NumTicks = Ticks;
 	Common.FirstVelocityScale = Plan.FirstVelocityScale;
+	Common.WindTravel = Frame.WindTravel;
+	Common.WindStartPhase = Plan.WindStartPhase;
 	Common.Meta = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Meta)); Common.Mapping = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Mapping));
 	Common.SkinPositions = GraphBuilder.CreateSRV(SkinPositions);
 	Common.HasDisplayMorph = DisplaySkin != nullptr;

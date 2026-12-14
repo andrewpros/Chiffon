@@ -153,6 +153,8 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float>, OutTipStrength)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, TipStrength)
 		SHADER_PARAMETER(float, FrameStep)
+		SHADER_PARAMETER(FVector4f, WindTravel)
+		SHADER_PARAMETER(float, WindStartPhase)
 		SHADER_PARAMETER(float, FirstVelocityScale)
 		SHADER_PARAMETER(FVector3f, ComponentDelta)
 		SHADER_PARAMETER(float, RotationFraction)

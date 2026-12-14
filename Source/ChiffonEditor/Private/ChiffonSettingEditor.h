@@ -20,6 +20,7 @@ class USkeletalMesh;
 class USkeletalMeshComponent;
 class UProceduralMeshComponent;
 class UMaterial;
+class UMaterialInstanceDynamic;
 class UAnimationAsset;
 class UChiffonDeformer;
 class UPhysicsAsset;
@@ -94,6 +95,7 @@ public:
 
 	// Viewport interface
 	void DrawOverlay(FPrimitiveDrawInterface* PDI);
+	void DrawSkinCollisionMesh(FPrimitiveDrawInterface* PDI) const;
 	bool IsWindArrowVisible() const;
 	void SetWindEditing(bool bEnable);
 	void ScrollWindSpeed(float WheelDelta);
@@ -165,6 +167,13 @@ private:
 	void ResolveTarget();
 	void LoadMesh();
 	void RefreshMask();
+	enum class EHighlightMode : uint8 { Off, Temporary, Always };
+	TSharedRef<SWidget> BuildHighlightBar();
+	void SetHighlightMode(EHighlightMode Mode);
+	void TriggerHighlight();
+	void TickHighlight(float DeltaSeconds);
+	void ClearHighlight();
+	void CreateHighlightMaterial();
 	void RebuildOverlayColors();
 	FColor GetOverlayColor(int32 Vertex) const;
 	void UpdatePaintOverlay(const TSet<int32>& WeldedRoots);
@@ -306,6 +315,7 @@ private:
 	TSharedRef<SWidget> BuildPinPanel();
 	/** Shows a step and switches the preview to the view that fits it. */
 	void SetActiveTab(int32 Tab);
+	void UpdateFollowTab();
 	/** Step 4: capsules and spheres of the preview's physics asset that this swing collides with. */
 	void DrawCollisionShapes(FPrimitiveDrawInterface* PDI) const;
 	void ConfigurePhysicsAssetDetails();
@@ -353,6 +363,8 @@ private:
 		TFunction<void()> Fix;
 	};
 	TArray<FIssueRule> BuildIssueRules();
+	int32 CountBlockedCollisions() const;
+	void OpenCollisionSolver();
 	FText GetTargetText() const;
 	FText GetStatusText() const { return Status; }
 	FText GetLegendText() const;
@@ -367,6 +379,13 @@ private:
 	TObjectPtr<UProceduralMeshComponent> OverlayComponent = nullptr;
 	/** Lit, two-sided material using the vertex color as base color, so the overlay is exposed and shaded like the model. */
 	TObjectPtr<UMaterial> OverlayMaterial = nullptr;
+	// Per editor only. Never serialize preview preferences or touch the asset's vertex colors.
+	EHighlightMode HighlightMode = EHighlightMode::Temporary;
+	float HighlightRemaining = 0.f;
+	int32 HighlightLOD = INDEX_NONE;
+	bool bHighlightDirty = true;
+	TObjectPtr<UMaterial> HighlightMaterial = nullptr;
+	TObjectPtr<UMaterialInstanceDynamic> HighlightInstance = nullptr;
 	/** Plain-skinned copy shown beside the simulated one; follows PreviewComponent's pose. */
 	TObjectPtr<USkeletalMeshComponent> CompareComponent = nullptr;
 	TObjectPtr<UAnimationAsset> PreviewAnimation = nullptr;
@@ -378,6 +397,9 @@ private:
 	TSharedPtr<IDetailsView> TabDetails[4];
 	/** 0 Range, 1 Pin, 2 Motion, 3 Collision. */
 	int32 ActiveTab = 1;
+	// Follow temporarily uses Range instead of the shared Cloth / Soft Body tabs.
+	int32 TabBeforeFollow = INDEX_NONE;
+	EChiffonMaskView ViewBeforeFollow = EChiffonMaskView::Model;
 
 	FChiffonCookMesh CookMesh;
 	struct FHoverMesh;

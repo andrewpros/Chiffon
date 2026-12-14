@@ -1,6 +1,7 @@
 #include "ChiffonSettingEditor.h"
 #include "ChiffonSettingEditorPrivate.h"
 #include "ChiffonPreviewMeshComponent.h"
+#include "PropertyPath.h"
 
 #define LOCTEXT_NAMESPACE "ChiffonSettingEditor"
 
@@ -56,6 +57,7 @@ void FChiffonSettingEditor::Init(EToolkitMode::Type Mode, const TSharedPtr<ITool
 	Deformer->SetFlags(RF_Transactional);
 	SelectedSwing = Deformer->Settings.IsEmpty() ? INDEX_NONE : 0;
 	Setting = Deformer->Settings.IsEmpty() ? nullptr : Deformer->Settings[0].Get();
+	UpdateFollowTab();
 	SelectedLayer = Setting && !Setting->MaskLayers.IsEmpty() ? 0 : INDEX_NONE;
 	for (UChiffonSetting* Swing : Deformer->Settings)
 	{
@@ -87,6 +89,7 @@ void FChiffonSettingEditor::Init(EToolkitMode::Type Mode, const TSharedPtr<ITool
 	OverlayMaterial->TwoSided = true;
 	OverlayMaterial->PostEditChange();
 	OverlayComponent->SetMaterial(0, OverlayMaterial);
+	CreateHighlightMaterial();
 	PreviewScene->AddComponent(OverlayComponent, FTransform::Identity);
 
 	const TWeakPtr<FChiffonSettingEditor> WeakThis = StaticCastSharedRef<FChiffonSettingEditor>(AsShared());
@@ -119,6 +122,7 @@ bool FChiffonSettingEditor::SavePreviewImage(const FString& Path, FString& OutIn
 	OutInfo = FString::Printf(TEXT("meshValid=%d previewValid=%d view=%d overlayVertices=%d overlayVisible=%d componentVisible=%d camera=%s status=%s"),
 		bMeshValid, bPreviewValid, int32(View), OverlaySections.IsEmpty() ? 0 : OverlayPositions.Num(), OverlayComponent && OverlayComponent->IsVisible(), PreviewComponent && PreviewComponent->IsVisible(),
 		Client ? *Client->GetViewLocation().ToString() : TEXT("none"), *Status.ToString());
+	OutInfo += FString::Printf(TEXT(" highlightMode=%d highlightLOD=%d"), int32(HighlightMode), HighlightLOD);
 	OutInfo += TEXT(" cache=") + CacheStatus.ToString();
 	OutInfo += TEXT(" performance=") + GetPerformanceText().ToString();
 	OutInfo += FString::Printf(TEXT(" showPhysicsAsset=%d showPerformance=%d graphSamples=%d graphSpan=%.2f"), bShowPhysicsAsset, bShowPerformance,
@@ -205,6 +209,8 @@ void FChiffonSettingEditor::AddReferencedObjects(FReferenceCollector& Collector)
 	Collector.AddReferencedObject(PreviewComponent);
 	Collector.AddReferencedObject(OverlayComponent);
 	Collector.AddReferencedObject(OverlayMaterial);
+	Collector.AddReferencedObject(HighlightMaterial);
+	Collector.AddReferencedObject(HighlightInstance);
 	Collector.AddReferencedObject(Deformer);
 	Collector.AddReferencedObject(CompareComponent);
 	Collector.AddReferencedObject(PreviewAnimation);
@@ -216,6 +222,7 @@ TSharedRef<SDockTab> FChiffonSettingEditor::SpawnViewportTab(const FSpawnTabArgs
 	return SNew(SDockTab).Label(LOCTEXT("ViewportTab", "Preview"))
 	[
 		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[BuildHighlightBar()]
 		+ SVerticalBox::Slot().FillHeight(1.0f)[Viewport.ToSharedRef()]
 		+ SVerticalBox::Slot().AutoHeight()[BuildRangePickBar()]
 	];
@@ -233,6 +240,17 @@ TSharedRef<SDockTab> FChiffonSettingEditor::SpawnControlsTab(const FSpawnTabArgs
 		]
 		+ SScrollBox::Slot()[BuildIssuesBar()]
 	];
+}
+
+void FChiffonSettingEditor::OpenCollisionSolver()
+{
+	if (!Deformer) return;
+	if (const TSharedPtr<FTabManager> Manager = GetTabManager()) Manager->TryInvokeTab(SwingsTabId);
+	if (!CharacterDetails) return;
+	const FName Field = Deformer->bAllowUnsimulatedMeshCollision
+		? GET_MEMBER_NAME_CHECKED(UChiffonDeformer, MeshPushOutIterations)
+		: GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bAllowUnsimulatedMeshCollision);
+	CharacterDetails->HighlightProperty(*FPropertyPath::Create(FindFProperty<FProperty>(UChiffonDeformer::StaticClass(), Field)));
 }
 
 TSharedRef<SDockTab> FChiffonSettingEditor::SpawnSwingsTab(const FSpawnTabArgs& Args)
@@ -257,6 +275,8 @@ void FChiffonSettingEditor::ResolveTarget()
 
 void FChiffonSettingEditor::LoadMesh()
 {
+	ClearHighlight();
+	HighlightRemaining = 0.f;
 	CancelRangePick();
 	bMeshValid = false;
 	bPreviewValid = false;
@@ -352,6 +372,7 @@ void FChiffonSettingEditor::LoadMesh()
 
 void FChiffonSettingEditor::RefreshMask()
 {
+	bHighlightDirty = true;
 	// The cache may have been rebuilt with other settings; keep the simulated preview in step.
 	UpdateMotionPreview(false);
 	if (bMeshValid && !Setting)
@@ -412,6 +433,16 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 		{
 			SwingsChanged();
 		}
+		else if (Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bShowSkinCollisionMesh))
+		{
+			RedrawPreview();
+		}
+		else if (Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bSkinReduction) ||
+			Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, SkinReductionMethod) ||
+			Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, SkinReductionPercent))
+		{
+			ScheduleCacheRebuild();
+		}
 		else if (Name.IsNone() || std::find(std::begin(CookInputs), std::end(CookInputs), Name) != std::end(CookInputs))
 		{
 			// The mesh, the simulated LODs or the body changed: read them again and cook.
@@ -422,7 +453,8 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 			RebuildSelectionBones();
 			ScheduleCacheRebuild();
 		}
-		else if (Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bLightweightMode) || Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bUseBendConstraints)
+		else if (Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bStylizedWind)
+			|| Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bLightweightMode) || Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bUseBendConstraints)
 			|| Event.MemberProperty->IsA<FIntProperty>() || Event.MemberProperty->IsA<FFloatProperty>())
 		{
 			// Cook inputs were handled above. Frame capture reads the remaining numeric settings live.
@@ -440,7 +472,6 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 		{
 			if (Object == Setting && SwingFilter != INDEX_NONE) SwingFilter = int32(Setting->Mode);
 			RefreshSwingList();
-			if (Object == Setting && Setting->IsFollower()) SetActiveTab(0);
 			if (Object == Setting)
 			{
 				for (const auto& Details : TabDetails)

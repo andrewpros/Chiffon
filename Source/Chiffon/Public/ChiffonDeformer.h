@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Animation/MeshDeformer.h"
 #include "ChiffonExecution.h"
+#include "ChiffonSetting.h"
 #include "ChiffonDeformer.generated.h"
 
 class UChiffonCookCache;
@@ -38,6 +39,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="Overall Wind Multiplier", ClampMin="0", UIMax="4", ToolTip="Scales wind for all swings. 0 stops wind while preserving each swing's response."))
 	float WindMultiplier = 1.f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="Stylized Wind",
+		ToolTip="Add traveling waves to cloth and hair in preview and in the level. Requires wind."))
+	bool bStylizedWind = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="Wave Strength", EditCondition="bStylizedWind", EditConditionHides, ClampMin="0", ClampMax="4",
+		ToolTip="Peak wave acceleration relative to steady wind. Zero keeps only the steady wind."))
+	float WindWaveStrength = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="Wave Frequency (Hz)", EditCondition="bStylizedWind", EditConditionHides, ClampMin="0.1", ClampMax="5",
+		ToolTip="Wave cycles per second. Higher values make the fabric flutter faster."))
+	float WindWaveFrequency = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="Wavelength (cm)", EditCondition="bStylizedWind", EditConditionHides, ClampMin="5", ClampMax="500",
+		ToolTip="Distance for one wave along the cloth. Try the length from root to tip for an S curve."))
+	float WindWavelength = 30.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Character", meta=(DisplayName="Physics Asset",
 		ToolTip="Capsules and spheres the cloth collides with. None = the physics asset of the character's mesh component."))
 	TObjectPtr<UPhysicsAsset> PhysicsAsset;
@@ -57,6 +74,24 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Body", AdvancedDisplay, meta=(DisplayName="Body To Cloth", ToolTip="Transform from the body reference pose to the cloth reference pose."))
 	FTransform BodyToCloth = FTransform::Identity;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Body", meta=(DisplayName="Skin Reduction",
+		ToolTip="Simplify collision surfaces at cook time for unsimulated parts and the separate Body Mesh. All swings share the result."))
+	bool bSkinReduction = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Body", meta=(DisplayName="Reduction (%)", EditCondition="bSkinReduction",
+		ClampMin="0", ClampMax="100", ToolTip="Target percentage of skin triangles to remove. Open boundaries and small pieces may limit reduction."))
+	float SkinReductionPercent = 70.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Body", meta=(DisplayName="Reduction Method", EditCondition="bSkinReduction",
+		ToolTip="Collapse Edges keeps source vertices. Remesh also redistributes edges between those vertices to improve triangle shape."))
+	EChiffonReductionMethod SkinReductionMethod = EChiffonReductionMethod::Collapse;
+
+#if WITH_EDITORONLY_DATA
+	UPROPERTY(EditAnywhere, Transient, NonTransactional, Category="Body", meta=(DisplayName="Show Skin Collision Mesh",
+		ToolTip="Preview cooked surfaces even when collision is off. Cyan shows unsimulated parts and orange shows the separate Body Mesh."))
+	bool bShowSkinCollisionMesh = false;
+#endif
 
 	/** One entry per swing, owned by this asset. The order is the group index; a vertex claimed by several swings belongs to the first one. */
 	UPROPERTY(Instanced, BlueprintReadWrite, Category="Swings")

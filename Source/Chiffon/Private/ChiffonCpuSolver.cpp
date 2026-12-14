@@ -651,27 +651,33 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 		// Per group: the part of the turn the cloth resists (Rotation Inertia, capped by Max Rotation Speed).
 		const float Angle = FrameTurn.Size();
 		const FVector3f Axis = Angle > 0.f ? FrameTurn / Angle : FVector3f::ZeroVector;
+		TArray<float, TInlineAllocator<16>> GroupAngles;
 		TArray<FQuat4f, TInlineAllocator<16>> GroupTurns;
 		for (int32 G = 0; G < Groups; ++G)
 		{
 			const float GroupAngle = Frame.Groups[G].MotionLimits.GetResistedAngle(Angle, Delta);
+			GroupAngles.Add(GroupAngle);
 			GroupTurns.Add(GroupAngle > 0.f ? FQuat4f(Axis, GroupAngle) : FQuat4f::Identity);
 		}
 		ForCpuItems(bParallel, N, [&](int32 I)
 		{
 			const uint32 G=Data.Particles[I].Y;
-			const FVector3f D=Shift*Frame.Groups[G].Motion.X;
-			if (GroupTurns[G].Equals(FQuat4f::Identity, 0.f))
+			const float Weight = FMath::AsFloat(Data.Particles[I].Z);
+			if (Weight == 0.f) return;
+			const FVector3f D = Shift * (Frame.Groups[G].Motion.X * Weight);
+			if (GroupAngles[G] == 0.f)
 			{
 				X[I]-=D; R.Previous[I]-=D;
 				// Without a tick this frame, both ends of the render interpolation must have moved (as on the GPU).
 				R.PreviousOffsets[I]-=D;
 				return;
 			}
-			const FVector3f Moved=GroupTurns[G].RotateVector(X[I])-D;
+			// Scale the resisted angle, preserving the radius about the component origin.
+			const FQuat4f Turn = Weight == 1.f ? GroupTurns[G] : FQuat4f(Axis, GroupAngles[G] * Weight);
+			const FVector3f Moved = Turn.RotateVector(X[I]) - D;
 			R.PreviousOffsets[I]+=Moved-X[I];
 			X[I]=Moved;
-			R.Previous[I]=GroupTurns[G].RotateVector(R.Previous[I])-D;
+			R.Previous[I] = Turn.RotateVector(R.Previous[I]) - D;
 		});
 	}
 	const FChiffonStepPlan Plan = Frame.AdvanceClock(R.Clock, bSimulate && !R.bReset ? Delta : 0.f);
@@ -765,7 +771,21 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 				const float Dt=Step/Substeps;
 				Anchor[I]=FMath::Lerp(StartPose[I],R.FrameTargets[I],FMath::Lerp(Begin,End,(Sub+1)/Substeps));
 				const FVector3f Old=X[I];
-				const FVector4f Motion=Frame.Groups[G].Acceleration;
+				const float Weight = FMath::AsFloat(Data.Particles[I].Z);
+				FVector4f Motion = Frame.Groups[G].Acceleration + Frame.Groups[G].WindAcceleration * Weight;
+				const FVector4f Wave = Frame.Groups[G].WindWave;
+				if (Wave.W > 0.f)
+				{
+					// Match the Verlet pass in ChiffonSimulation.usf.
+					const FVector3f Rest = Data.RestPositions[I];
+					const float Distance = Data.PinDistances.IsValidIndex(I) ? Data.PinDistances[I] : 1.e20f;
+					const bool bHasPin = Distance < 1.e19f;
+					const float Path = (bHasPin ? Distance : -Rest.Z) + FVector3f::DotProduct(Rest, FVector3f(Frame.WindTravel));
+					const float Fade = bHasPin ? FMath::Min(Distance * Wave.W, 1.f) : 1.f;
+					const float Time = bWarmup ? Ticks * Step : Tick * Step + (Sub + 1) * Dt;
+					const float Phase = Plan.WindStartPhase + Time * Frame.WindTravel.W - Path * Wave.W;
+					Motion += FVector4f(FVector3f(Wave) * (Weight * Fade * FMath::Sin(Phase)), 0.f);
+				}
 				const float VelocityScale = Tick == 0 && Sub == 0 && !bWarmup ? Plan.FirstVelocityScale : 1.f;
 				FVector3f V=(Old-R.Previous[I])*VelocityScale*FMath::Pow(1.f-Motion.W,Dt*60.f);
 				if (Frame.Groups[G].Motion.Y>0) V=V.GetClampedToMaxSize(Frame.Groups[G].Motion.Y*Dt);
