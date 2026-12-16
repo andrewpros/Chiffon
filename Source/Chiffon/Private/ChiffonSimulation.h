@@ -318,6 +318,21 @@ struct FChiffonFrame
 		Capsules.Emplace(FVector3f(Sphere),0);
 		Motion.W += 1;
 	}
+	// Per receiver, from the same rules used by both contact solvers. Column zero is
+	// this mesh's skin, the last column is the external body, and the rest are cloth.
+	static constexpr uint32 SkinnedTarget = 1u;
+	static constexpr uint32 ClothTarget = 2u;
+	uint32 TriangleTargets(int32 Group) const
+	{
+		const int32 Count = Groups.Num();
+		if (!bTriangleCollision || CollisionRules.Num() != Count * (Count + 2)) return 0;
+		const int32 Row = Group * (Count + 2);
+		const uint32 Skin = CollisionRules[Row] || CollisionRules[Row + Count + 1] ? SkinnedTarget : 0u;
+		for (int32 Source = 1; Source <= Count; ++Source)
+			if (CollisionRules[Row + Source]) return Skin | ClothTarget;
+		return Skin;
+	}
+
 	/** True when any group collides with the separate body mesh (the last column of its collision rule row). */
 	bool UsesBodyMesh() const
 	{

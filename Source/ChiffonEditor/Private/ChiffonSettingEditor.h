@@ -382,6 +382,7 @@ private:
 	// Per editor only. Never serialize preview preferences or touch the asset's vertex colors.
 	EHighlightMode HighlightMode = EHighlightMode::Temporary;
 	float HighlightRemaining = 0.f;
+	float LastHighlightOpacity = 1.f;
 	int32 HighlightLOD = INDEX_NONE;
 	bool bHighlightDirty = true;
 	TObjectPtr<UMaterial> HighlightMaterial = nullptr;

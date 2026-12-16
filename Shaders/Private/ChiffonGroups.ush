@@ -16,6 +16,6 @@ struct FChiffonGpuGroup
 	float SoftLimit;
 	uint EdgeContacts;
 	uint ContinuousContacts;
-	uint Padding;
+	uint TriangleTargets; // bit 0: skin or external body, bit 1: cloth
 };
 StructuredBuffer<FChiffonGpuGroup> GroupData;

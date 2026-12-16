@@ -11,6 +11,14 @@ class UChiffonSetting;
 class UPhysicsAsset;
 class USkeletalMesh;
 
+/** Whether the solver accepts skinned contact surfaces, independent of the card's request. */
+enum class EChiffonSkinCollisionState : uint8
+{
+	Enabled,
+	DisabledBySolver,
+	NoMeshPasses
+};
+
 /** Effective counts for one simulated card, after applying solver defaults and card overrides. */
 struct FChiffonCardSolverCounts
 {
@@ -156,6 +164,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Allow Unsimulated Mesh Collision",
 		ToolTip="Allow the unsimulated triangles selected in each swing and the optional separate Body Mesh to act as colliders. Switch off to skip both for this character."))
 	bool bAllowUnsimulatedMeshCollision = false;
+
+	EChiffonSkinCollisionState GetSkinCollisionState() const
+	{
+		if (!bAllowUnsimulatedMeshCollision) return EChiffonSkinCollisionState::DisabledBySolver;
+		return MeshPushOutIterations > 0 ? EChiffonSkinCollisionState::Enabled : EChiffonSkinCollisionState::NoMeshPasses;
+	}
+
+	bool HasBlockedSkinCollision(const UChiffonSetting* Card) const
+	{
+		return Card && Card->RequestsUnsimulatedParts() && GetSkinCollisionState() != EChiffonSkinCollisionState::Enabled;
+	}
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", AdvancedDisplay, meta=(DisplayName="Use Colored Solver", ToolTip="Gauss-Seidel by constraint colors (converges faster) instead of Jacobi (fewer dispatches)."))
 	bool bUseColoredSolver = false;

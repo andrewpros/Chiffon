@@ -45,7 +45,7 @@ void FChiffonSettingEditor::BeginRangePick(EChiffonCardMode Mode)
 	if (!Existing.IsEmpty())
 	{
 		FChiffonCookedData Data;
-		if (FChiffonCooker::Cook(CookMesh, bHasBody ? &Body : nullptr, Existing, WeldTolerance, Data, Pick.Error, true, nullptr, false))
+		if (FChiffonCooker::CookWithRoots(CookMesh, bHasBody ? &Body : nullptr, Existing, WeldRoot, Data, Pick.Error, true, nullptr, false))
 		{
 			for (int32 I = 0; I < Data.RenderToParticle.Num(); ++I) Pick.Claimed[I] = Data.RenderToParticle[I] != INDEX_NONE;
 			for (const auto& Binding : Data.Followers) Pick.Claimed[Binding.Vertices.X] = true;

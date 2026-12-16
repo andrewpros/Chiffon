@@ -27,12 +27,6 @@ TSharedRef<IDetailCustomization> FChiffonSettingDetails::MakeInstance()
 	return MakeShared<FChiffonSettingDetails>();
 }
 
-bool FChiffonSettingDetails::HasBlockedCollision(const UChiffonDeformer* Owner, const UChiffonSetting* Card)
-{
-	return Owner && Card && Card->IsSimulated() && Card->bCollideWithBodySections &&
-		(!Owner->bAllowUnsimulatedMeshCollision || Owner->MeshPushOutIterations <= 0);
-}
-
 void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 {
 	TArray<TWeakObjectPtr<UObject>> Objects;
@@ -296,7 +290,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 	Collision.AddCustomRow(LOCTEXT("BlockedCollisionFilter", "Unsimulated mesh collision"))
 	.Visibility(TAttribute<EVisibility>::CreateLambda([Setting, Owner]()
 	{
-		return HasBlockedCollision(Owner.Get(), Setting.Get()) ? EVisibility::Visible : EVisibility::Collapsed;
+		return Owner.IsValid() && Owner->HasBlockedSkinCollision(Setting.Get()) ? EVisibility::Visible : EVisibility::Collapsed;
 	}))
 	.WholeRowContent()
 	[
@@ -306,7 +300,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FLinearColor(1.f, 0.75f, 0.3f))
 			.Text_Lambda([Owner]()
 			{
-				return Owner.IsValid() && Owner->bAllowUnsimulatedMeshCollision
+				return Owner.IsValid() && Owner->GetSkinCollisionState() == EChiffonSkinCollisionState::NoMeshPasses
 					? LOCTEXT("BlockedMeshIterations", "Mesh Contact Push-Out Iterations is zero. This collision is inactive.")
 					: LOCTEXT("BlockedUnsimulated", "Allow Unsimulated Mesh Collision is off in Solver. This collision is inactive.");
 			})

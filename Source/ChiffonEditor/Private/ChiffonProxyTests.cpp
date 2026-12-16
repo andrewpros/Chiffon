@@ -2,6 +2,7 @@
 #include "ChiffonSetting.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "HAL/PlatformTime.h"
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonProxyTest,"Chiffon.Cook.Proxy",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FChiffonProxyTest::RunTest(const FString& Parameters)
 {
@@ -182,6 +183,58 @@ bool FChiffonProxyTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonPreparedPreviewTest, "Chiffon.Cook.PreparedPreview",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonPreparedPreviewTest::RunTest(const FString& Parameters)
+{
+	// A split UV seam down the middle. Only the first rows belong to this card.
+	FChiffonCookMesh Mesh;
+	constexpr int32 Side = 128;
+	auto* Card = NewObject<UChiffonSetting>();
+	Card->Selection = EChiffonSelection::ManualVertices;
+	Card->MaskLayers.Reset();
+	Card->MaskLayers.AddDefaulted_GetRef().Source = EChiffonMaskSource::Height;
+	for (int32 Half = 0; Half < 2; ++Half)
+	{
+		for (int32 Y = 0; Y < Side; ++Y)
+		{
+			for (int32 X = 0; X < Side; ++X)
+			{
+				const int32 I = Mesh.Vertices.Num();
+				Mesh.Vertices.AddDefaulted_GetRef().Position = FVector3f(X + Half * (Side - 1), 0, Y);
+				if (Y < 8) Card->SelectedVertices.Add(I);
+				if (X == 0 || Y == 0) continue;
+				Mesh.Triangles.Emplace(I - Side - 1, I - Side, I - 1);
+				Mesh.Triangles.Emplace(I - Side, I, I - 1);
+			}
+		}
+	}
+	FString Error;
+	TArray<int32> Roots;
+	if (!TestTrue(TEXT("Prepare mesh"), FChiffonCooker::BuildWeldMap(Mesh, 0, Roots, Error))) return false;
+	TestEqual(TEXT("Two sides of seam share a root"), Roots[Side - 1], Roots[Side * Side]);
+	FChiffonMaskPreview Fresh, Reused;
+	double FreshTime = 0, ReusedTime = 0;
+	for (int32 Iteration = 0; Iteration < 4; ++Iteration)
+	{
+		Card->InitialMask = 0.25f * (Iteration + 1);
+		const int32 Solo = Iteration % 2 ? 0 : INDEX_NONE;
+		const double Start = FPlatformTime::Seconds();
+		if (!FChiffonCooker::ComputePreview(Mesh, nullptr, Card, 0.f, Fresh, Error, Solo)) { AddError(Error); return false; }
+		const double Middle = FPlatformTime::Seconds();
+		if (!FChiffonCooker::ComputePreviewWithRoots(Mesh, nullptr, Card, Roots, Reused, Error, Solo, {})) { AddError(Error); return false; }
+		const double End = FPlatformTime::Seconds();
+		FreshTime += Middle - Start;
+		ReusedTime += End - Middle;
+		TestTrue(TEXT("Prepared preview matches fresh selection, mask, warnings and solo layer"),
+			Fresh.Selected == Reused.Selected && Fresh.Final == Reused.Final && Fresh.Preset == Reused.Preset &&
+			Fresh.Unpinned == Reused.Unpinned && Fresh.Pieces == Reused.Pieces && Fresh.Solo == Reused.Solo &&
+			Fresh.SkinWeight == Reused.SkinWeight && Fresh.UnpinnedPieces == Reused.UnpinnedPieces);
+	}
+	AddInfo(FString::Printf(TEXT("Preview vertices=%d mean fresh=%.3f ms reused=%.3f ms"), Mesh.Vertices.Num(), FreshTime * 250., ReusedTime * 250.));
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonMaskPriorityTest, "Chiffon.Cook.MaskPreviewPriority", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FChiffonMaskPriorityTest::RunTest(const FString& Parameters)
 {
@@ -210,6 +263,8 @@ bool FChiffonMaskPriorityTest::RunTest(const FString& Parameters)
 		FChiffonMaskPreview Preview;
 		if (!TestTrue(TEXT("Cook overlapping swings"), FChiffonCooker::Cook(Mesh, nullptr, {First, Second}, 0, Cooked, Error)) ||
 			!TestTrue(TEXT("Preview second swing"), FChiffonCooker::ComputePreview(Mesh, nullptr, Second, 0, Preview, Error, INDEX_NONE, Swings))) return false;
+		TestTrue(TEXT("Full cook retains render data"), Cooked.RenderTriangles == Mesh.Triangles &&
+			Cooked.RenderNormalSigns.Num() == Mesh.Vertices.Num() && Cooked.RenderUV.Num() == Mesh.Vertices.Num());
 		for (int32 Vertex = 0; Vertex < Mesh.Vertices.Num(); ++Vertex)
 		{
 			const int32 Id = Cooked.RenderToParticle[Vertex];

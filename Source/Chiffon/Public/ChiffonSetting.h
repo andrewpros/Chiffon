@@ -584,6 +584,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Collide With Unsimulated Parts", ToolTip="Use the triangles of this mesh that are not simulated (for example the legs) as collision surfaces."))
 	bool bCollideWithBodySections = false;
 
+	bool RequestsUnsimulatedParts() const { return IsSimulated() && bCollideWithBodySections; }
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(DisplayName="Self Collision", ToolTip="Collide this group with its own triangles. Costs extra GPU time."))
 	bool bSelfCollision = true;
 

@@ -456,6 +456,19 @@ bool FChiffonLightweightSelfCollisionTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Lightweight Mode keeps unsimulated parts and Collide With Groups, but no self collision without the opt-in"),
 		Targets.CollisionRules == TArray<uint32>({1,0,1,0, 1,1,0,0}));
 	TestTrue(TEXT("Lightweight targets use discrete contacts"), Targets.Groups.Num() == 2 && !Targets.Groups.ContainsByPredicate([](const auto& G) { return G.EdgeContacts != 0 || G.ContinuousContacts != 0; }));
+	TestTrue(TEXT("Both target types are visible to the GPU"), Targets.TriangleTargets(0) ==
+		(FChiffonFrame::SkinnedTarget | FChiffonFrame::ClothTarget));
+	Hair->bCollideWithBodySections = false;
+	const auto Mixed = Bindings.Capture(*Mesh, *Owner);
+	TestTrue(TEXT("Cloth-only receiver skips skin while another card still needs it"),
+		Mixed.TriangleTargets(0) == FChiffonFrame::ClothTarget && Mixed.TriangleTargets(1) == Targets.TriangleTargets(1));
+	Hair->bCollideWithBodySections = true;
+	Owner->MeshPushOutIterations = 0;
+	const auto Blocked = Bindings.Capture(*Mesh, *Owner);
+	TestTrue(TEXT("Zero mesh passes block the same skin requests in the editor and solver"),
+		Owner->HasBlockedSkinCollision(Hair) && !Blocked.CollisionRules[0] && !Blocked.CollisionRules[4]);
+	Owner->MeshPushOutIterations = 1;
+	TestFalse(TEXT("A positive budget clears the warning"), Owner->HasBlockedSkinCollision(Hair));
 	// Self collision alone, without the other targets.
 	Owner->bAllowUnsimulatedMeshCollision = false;
 	Hair->CollisionGroups.Empty();

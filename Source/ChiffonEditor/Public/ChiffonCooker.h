@@ -64,7 +64,7 @@ public:
 	/** Topology-safe seam map, shared by the cooker and paint/normal preview. */
 	static bool BuildWeldMap(const FChiffonCookMesh& Mesh, float Tolerance, TArray<int32>& Roots, FString& Error);
 	static bool ReadMesh(USkeletalMesh* Mesh, int32 LOD, FChiffonCookMesh& Out, FString& Error);
-	/** bPreview tolerates non-manifold/inconsistent topology and skips coloring and validation. */
+	/** bPreview computes selection and masks without render buffers, tethers, coloring or final validation. */
 	static bool Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body,
 		const TArray<UChiffonSetting*>& Settings, float WeldTolerance, FChiffonCookedData& Out, FString& Error, bool bPreview = false, FChiffonMaskPreview* Preview = nullptr,
 		bool bIncludeDisabledInPreview = true);
@@ -85,6 +85,18 @@ public:
 	static void ImportPaintFromColors(const FChiffonCookMesh& Mesh, EChiffonColorChannel Channel, FChiffonMaskLayer& Layer);
 	/** True for setting properties that are baked into the cook cache: the Target, Selection and Mask categories, and properties marked CookInput. */
 	static bool IsCookInput(const FProperty* Property);
+
+private:
+	// Only the editor holds a prepared, immutable mesh between calls. Other callers
+	// always validate and weld their input through Cook or ComputePreview.
+	friend class FChiffonSettingEditor;
+	friend class FChiffonPreparedPreviewTest;
+	static bool CookWithRoots(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body,
+		const TArray<UChiffonSetting*>& Settings, TConstArrayView<int32> WeldRoots, FChiffonCookedData& Out, FString& Error,
+		bool bPreview, FChiffonMaskPreview* Preview, bool bIncludeDisabledInPreview);
+	static bool ComputePreviewWithRoots(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body, UChiffonSetting* Setting,
+		TConstArrayView<int32> Roots, FChiffonMaskPreview& Out, FString& Error, int32 SoloLayer,
+		TConstArrayView<TObjectPtr<UChiffonSetting>> OrderedSettings);
 };
 
 UCLASS()

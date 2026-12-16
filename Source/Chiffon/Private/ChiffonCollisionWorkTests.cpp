@@ -317,6 +317,15 @@ bool FChiffonCollisionWorkTest::RunTest(const FString& Parameters)
 	const auto Data = MakeCollisionSheets(8);
 	FChiffonFrame Frame = MakeCollisionFrame(*Data, 2);
 	FChiffonCollisionWork Work;
+	{
+		FChiffonFrame Mixed = Frame;
+		Mixed.CollisionRules = { 0,0,0,1, 0,0,0,0 };
+		TestTrue(TEXT("Only the external body column is needed"), Mixed.TriangleTargets(0) == FChiffonFrame::SkinnedTarget);
+		TestTrue(TEXT("Empty row skips all simple contacts"), Mixed.TriangleTargets(1) == 0);
+		Mixed.CollisionRules = { 0,0,2,0, 1,0,0,0 };
+		TestTrue(TEXT("Directed soft contacts count as cloth"), Mixed.TriangleTargets(0) == FChiffonFrame::ClothTarget);
+		TestTrue(TEXT("Same mesh skin column is enough"), Mixed.TriangleTargets(1) == FChiffonFrame::SkinnedTarget);
+	}
 	TestTrue(TEXT("Initial work built"), UpdateChiffonCollisionWork(*Data, Frame, Work));
 	TestEqual(TEXT("Unrelated faces excluded, including pinned faces retained as targets"), Work.HashFaces.Y, Data->Faces.Num() / 2);
 	TestEqual(TEXT("Pinned receivers excluded"), Work.Particles.Y, 96);
@@ -455,6 +464,26 @@ bool FChiffonCandidateCacheTest::RunTest(const FString& Parameters)
 {
 	if (!IsFeatureLevelSupported(GMaxRHIShaderPlatform, ERHIFeatureLevel::SM6) || !GSupportsTimestampRenderQueries) return false;
 	const auto Data = MakeCollisionSheets(8);
+	// In a full dispatch the second group moves, but has no receiver rules.
+	// Its cache counters must match a compact dispatch which omits it entirely.
+	{
+		auto Frame = MakeCollisionFrame(*Data, 1);
+		Frame.Groups[1].SkinPositionRange = FVector2f(0.4f, 0.4f);
+		Frame.Groups[1].ShapeStiffness = 0.4f;
+		auto Queries = [&](bool bCompact)
+		{
+			const auto Run = RunCollisionSheets(Data, 8, 1, bCompact, false, 4, true, 64, true, false, 1.f, 4,
+				false, false, 0.5f, 0.f, false, -1.f, false, 0, true, 2, 64, &Frame);
+			TestTrue(TEXT("Read back sparse receiver counters"), Run.bOK);
+			return Run.Counters[4] + Run.Counters[5] + Run.Counters[6];
+		};
+		const uint64 Compact = Queries(true);
+		const uint64 Full = Queries(false);
+		Frame.CollisionRules[4] = 1;
+		const uint64 Both = Queries(false);
+		AddInfo(FString::Printf(TEXT("Triangle queries compact=%llu full=%llu withSecondReceiver=%llu"), Compact, Full, Both));
+		TestTrue(TEXT("Only receivers search, including after enabling a skin rule"), Compact > 0 && Full == Compact && Both > Full);
+	}
 	const auto SingleIteration = RunCollisionSheets(Data, 8, 1, false, false, 4, true, 64, true, false, 1.f, 1);
 	TestTrue(TEXT("Single-iteration path skips cache overhead"), SingleIteration.bOK && SingleIteration.Counters[4] == 0 && SingleIteration.Counters[5] == 0);
 	for (int32 Mode : { 1, 2 }) for (bool Fast : { false, true })

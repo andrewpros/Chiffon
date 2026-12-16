@@ -247,7 +247,7 @@ void FChiffonSettingEditor::OpenCollisionSolver()
 	if (!Deformer) return;
 	if (const TSharedPtr<FTabManager> Manager = GetTabManager()) Manager->TryInvokeTab(SwingsTabId);
 	if (!CharacterDetails) return;
-	const FName Field = Deformer->bAllowUnsimulatedMeshCollision
+	const FName Field = Deformer->GetSkinCollisionState() == EChiffonSkinCollisionState::NoMeshPasses
 		? GET_MEMBER_NAME_CHECKED(UChiffonDeformer, MeshPushOutIterations)
 		: GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bAllowUnsimulatedMeshCollision);
 	CharacterDetails->HighlightProperty(*FPropertyPath::Create(FindFProperty<FProperty>(UChiffonDeformer::StaticClass(), Field)));
@@ -283,6 +283,7 @@ void FChiffonSettingEditor::LoadMesh()
 	bHasBody = false;
 	HoverMesh.Reset();
 	CookMesh = {};
+	WeldRoot.Reset();
 	Body = {};
 	OverlayPositions.Reset();
 	OverlayNormals.Reset();
@@ -383,7 +384,7 @@ void FChiffonSettingEditor::RefreshMask()
 	else if (bMeshValid)
 	{
 		FString Error;
-		bPreviewValid = FChiffonCooker::ComputePreview(CookMesh, bHasBody ? &Body : nullptr, Setting, WeldTolerance, Preview, Error,
+		bPreviewValid = FChiffonCooker::ComputePreviewWithRoots(CookMesh, bHasBody ? &Body : nullptr, Setting, WeldRoot, Preview, Error,
 			View == EChiffonMaskView::Layer ? SoloLayer : INDEX_NONE, Deformer->Settings);
 		if (bPreviewValid)
 		{
@@ -585,8 +586,13 @@ void FChiffonSettingEditor::PostUndo(bool bSuccess)
 	{
 		ResetCloth();
 		CancelRangePick();
-		// Swings, layers and cache objects may all have changed.
+		// Undo can restore a different mesh, LOD or seam tolerance without a property event.
+		const float PreviousTolerance = WeldTolerance;
 		ResolveTarget();
+		if (CookMesh.Identity != Mesh.Get() || CookMesh.LOD != LOD || PreviousTolerance != WeldTolerance)
+		{
+			LoadMesh();
+		}
 		RefreshSwingList();
 		RefreshLayerList();
 		RefreshMask();

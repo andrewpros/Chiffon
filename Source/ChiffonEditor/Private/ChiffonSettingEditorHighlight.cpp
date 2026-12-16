@@ -133,10 +133,12 @@ void FChiffonSettingEditor::TickHighlight(float DeltaSeconds)
 		ClearHighlight();
 		return;
 	}
+	const bool bRebuild = HighlightLOD != LOD || bHighlightDirty;
+	if (!bTemporary && !bRebuild && LastHighlightOpacity == 1.f) return;
 	if (!HighlightMaterial) return;
 	// Do not show the fallback material or use up the short highlight while shaders compile.
 	if (HighlightMaterial->IsCompilingOrHadCompileError(GMaxRHIShaderPlatform)) return;
-	if (HighlightLOD != LOD || bHighlightDirty)
+	if (bRebuild)
 	{
 		TArray<FColor> Colors;
 		Colors.Reserve(CookMesh.Vertices.Num());
@@ -158,7 +160,12 @@ void FChiffonSettingEditor::TickHighlight(float DeltaSeconds)
 		RedrawPreview();
 	}
 	const float Fade = bTemporary ? FMath::Clamp(HighlightRemaining / 0.5f, 0.f, 1.f) : 1.f;
-	HighlightInstance->SetScalarParameterValue(HighlightOpacity, Fade * Fade * (3.f - 2.f * Fade));
+	const float Opacity = Fade * Fade * (3.f - 2.f * Fade);
+	if (Opacity != LastHighlightOpacity)
+	{
+		HighlightInstance->SetScalarParameterValue(HighlightOpacity, Opacity);
+		LastHighlightOpacity = Opacity;
+	}
 	if (bTemporary)
 	{
 		HighlightRemaining = FMath::Max(0.f, HighlightRemaining - DeltaSeconds);

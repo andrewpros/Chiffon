@@ -296,7 +296,8 @@ TSharedRef<SWidget> FChiffonSettingEditor::BuildInspector()
 							const bool bMesh = Setting && Deformer->MeshPushOutIterations > 0;
 							if (bMesh && Setting->UsesSelfCollision(true))
 								Sources.Add(LOCTEXT("LightweightSourceSelf", "self collision"));
-							if (bMesh && Deformer->bAllowUnsimulatedMeshCollision && (Setting->bCollideWithBodySections || Deformer->BodyMesh))
+							if (Setting && Setting->IsSimulated() && Deformer->GetSkinCollisionState() == EChiffonSkinCollisionState::Enabled &&
+								(Setting->RequestsUnsimulatedParts() || Deformer->BodyMesh))
 								Sources.Add(LOCTEXT("LightweightSourceUnsimulated", "unsimulated parts"));
 							if (bMesh && !Setting->CollisionGroups.IsEmpty())
 								Sources.Add(LOCTEXT("LightweightSourceSwings", "Collide With Groups"));

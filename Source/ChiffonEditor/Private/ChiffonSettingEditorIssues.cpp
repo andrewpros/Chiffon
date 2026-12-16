@@ -8,7 +8,7 @@ int32 FChiffonSettingEditor::CountBlockedCollisions() const
 	if (Deformer)
 	{
 		for (const UChiffonSetting* Card : Deformer->Settings)
-			if (FChiffonSettingDetails::HasBlockedCollision(Deformer, Card)) ++Count;
+			if (Deformer->HasBlockedSkinCollision(Card)) ++Count;
 	}
 	return Count;
 }

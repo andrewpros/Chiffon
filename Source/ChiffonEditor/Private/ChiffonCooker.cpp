@@ -191,32 +191,51 @@ bool FChiffonCooker::ReadMesh(USkeletalMesh* Mesh, int32 LODIndex, FChiffonCookM
 	return true;
 }
 
+namespace
+{
+void BuildRenderGeometry(const FChiffonCookMesh& Mesh, FChiffonCookedData& Out)
+{
+	Out.RenderTriangles = Mesh.Triangles;
+	Out.RenderUV.Reserve(Mesh.Vertices.Num());
+	for (const auto& Vertex : Mesh.Vertices) Out.RenderUV.Add(Vertex.UV);
+	const int32 N = Mesh.Vertices.Num();
+	// Which side of the triangle winding the mesh normals are on, per vertex (the backstop's outside).
+	TArray<FVector3f> Sums;
+	Sums.Init(FVector3f::ZeroVector, N);
+	for (const FIntVector& T : Mesh.Triangles)
+	{
+		const FVector3f A = Mesh.Vertices[T.X].Position, B = Mesh.Vertices[T.Y].Position, C = Mesh.Vertices[T.Z].Position;
+		const FVector3f Cross = (B - A) ^ (C - A);
+		for (int32 K = 0; K < 3; ++K) Sums[T[K]] += Cross;
+	}
+	Out.RenderNormalSigns.SetNumUninitialized(N);
+	for (int32 V = 0; V < N; ++V)
+		Out.RenderNormalSigns[V] = Sums[V].IsNearlyZero(1.e-12f) ? 0 : ((Sums[V] | Mesh.Vertices[V].Normal) < 0.f ? -1 : 1);
+}
+}
+
 bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body,
 	const TArray<UChiffonSetting*>& Settings, float WeldTolerance, FChiffonCookedData& Out, FString& Error, bool bPreview, FChiffonMaskPreview* Preview, bool bIncludeDisabledInPreview)
 {
+	TArray<int32> Roots;
+	if (!BuildWeldMap(Mesh, WeldTolerance, Roots, Error))
+	{
+		Out = {};
+		return false;
+	}
+	return CookWithRoots(Mesh, Body, Settings, Roots, Out, Error, bPreview, Preview, bIncludeDisabledInPreview);
+}
+
+bool FChiffonCooker::CookWithRoots(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body,
+	const TArray<UChiffonSetting*>& Settings, TConstArrayView<int32> WeldRoots, FChiffonCookedData& Out, FString& Error,
+	bool bPreview, FChiffonMaskPreview* Preview, bool bIncludeDisabledInPreview)
+{
 	Error.Reset(); Out = {};
-	Out.RenderTriangles = Mesh.Triangles;
-	for (const auto& Vertex : Mesh.Vertices) Out.RenderUV.Add(Vertex.UV);
 	const int32 N = Mesh.Vertices.Num();
 	if (!N || Settings.IsEmpty()) { Error = TEXT("Mesh and settings must not be empty"); return false; }
 	if (Mesh.BoneNames.Num() != Mesh.BonePositions.Num()) { Error = TEXT("Bone name/position count mismatch"); return false; }
-	for (const FIntVector& T : Mesh.Triangles) for (int32 K = 0; K < 3; ++K)
-		if (!Mesh.Vertices.IsValidIndex(T[K])) { Error = TEXT("Triangle vertex outside mesh"); return false; }
-	{
-		// Which side of the triangle winding the mesh normals are on, per vertex (the backstop's outside).
-		TArray<FVector3f> Sums;
-		Sums.Init(FVector3f::ZeroVector, N);
-		for (const FIntVector& T : Mesh.Triangles)
-		{
-			const FVector3f A = Mesh.Vertices[T.X].Position, B = Mesh.Vertices[T.Y].Position, C = Mesh.Vertices[T.Z].Position;
-			const FVector3f Cross = (B - A) ^ (C - A);
-			for (int32 K = 0; K < 3; ++K) Sums[T[K]] += Cross;
-		}
-		Out.RenderNormalSigns.SetNumUninitialized(N);
-		for (int32 V = 0; V < N; ++V)
-			Out.RenderNormalSigns[V] = Sums[V].IsNearlyZero(1.e-12f) ? 0 : ((Sums[V] | Mesh.Vertices[V].Normal) < 0.f ? -1 : 1);
-	}
-	FUnionFind Geometry(N); if (!BuildWeldMap(Mesh, WeldTolerance, Geometry.Parent, Error)) return false;
+	// BuildWeldMap already checked every triangle and resolved each root to its final vertex.
+	if (WeldRoots.Num() != N) { Error = TEXT("Missing mesh weld map"); return false; }
 	TArray<int32> Groups; Groups.Init(INDEX_NONE, N);
 	Out.GroupVertexCounts.Init(0, Settings.Num()); Out.GroupParticleCounts.Init(0, Settings.Num());
 	TUniquePtr<FBodyTree> BodyTree;
@@ -285,7 +304,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 				FUnionFind Components(N); TMap<int32, int32> Seam;
 				for (int32 I = 0; I < N; ++I) if (Selected[I])
 				{
-					const int32 Root = Geometry.Find(I);
+					const int32 Root = WeldRoots[I];
 					if (const int32* First = Seam.Find(Root)) Components.Join(I, *First); else Seam.Add(Root, I);
 				}
 				for (const FIntVector& T : Mesh.Triangles) for (int32 K = 0; K < 3; ++K)
@@ -336,9 +355,9 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 			{
 				if (Selected[T.X] && Selected[T.Y] && Selected[T.Z] &&
 					Groups[T.X] == INDEX_NONE && Groups[T.Y] == INDEX_NONE && Groups[T.Z] == INDEX_NONE)
-					for (int32 K = 0; K < 3; ++K) UsedRoots[Geometry.Find(T[K])] = true;
+					for (int32 K = 0; K < 3; ++K) UsedRoots[WeldRoots[T[K]]] = true;
 			}
-			for (int32 I = 0; I < N; ++I) if (Selected[I] && !UsedRoots[Geometry.Find(I)]) Selected[I] = false;
+			for (int32 I = 0; I < N; ++I) if (Selected[I] && !UsedRoots[WeldRoots[I]]) Selected[I] = false;
 		}
 		for (int32 I = 0; I < N; ++I) if (Selected[I] && Groups[I] == INDEX_NONE) { Groups[I] = G; if (!S->IsFollower()) ++Out.GroupVertexCounts[G]; }
 	}
@@ -350,7 +369,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 	TArray<TArray<int32>> Members;
 	for (int32 I = 0; I < N; ++I) if (Groups[I] != INDEX_NONE)
 	{
-		const uint64 Key = (uint64(uint32(Groups[I])) << 32) | uint32(Geometry.Find(I));
+		const uint64 Key = (uint64(uint32(Groups[I])) << 32) | uint32(WeldRoots[I]);
 		int32* Found = ParticleMap.Find(Key);
 		int32 P;
 		if (Found) P = *Found;
@@ -802,6 +821,7 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 		// The preview only needs selection and masks; skip tethers, coloring and validation.
 		return true;
 	}
+	BuildRenderGeometry(Mesh, Out);
 	// Contact clearance tapers over the surface near exact pins, independently of soft tether anchors.
 	{
 		std::priority_queue<FQueueEntry,std::vector<FQueueEntry>,std::greater<FQueueEntry>> Front;
@@ -884,19 +904,16 @@ bool FChiffonCooker::Cook(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* 
 	ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B, C.C, C.D}; });
 	// Independent seam invariant: each positional component/group must map to one particle.
 	for (int32 I = 0; I < N; ++I) if (Groups[I] != INDEX_NONE)
-		if (Out.RenderToParticle[I] != ParticleMap[(uint64(uint32(Groups[I])) << 32) | uint32(Geometry.Find(I))])
+		if (Out.RenderToParticle[I] != ParticleMap[(uint64(uint32(Groups[I])) << 32) | uint32(WeldRoots[I])])
 		{ Error = TEXT("Weld mapping invariant failed"); return false; }
-	if (!bPreview)
-	{
-		// Remesh starts from the collapsed mesh and replaces the pieces it can rebuild, so it needs the mesh before the collapse.
-		const bool bRemesh = Settings.ContainsByPredicate([](const UChiffonSetting* S) { return S && S->RemeshesMesh(); });
-		const FChiffonCookedData Unreduced = bRemesh ? Out : FChiffonCookedData();
-		if (!BuildChiffonProxy(Out, Settings, Error)) return false;
-		if (bRemesh && !BuildChiffonRemesh(Out, Unreduced, Settings, Error)) return false;
-		ColorConstraints(Out.Distances, Out.Particles.Num(), Out.DistanceColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B}; });
-		ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B, C.C, C.D}; });
-	}
-	if (!bPreview && !BuildChiffonSoftBody(Mesh, Settings, Out, Error)) return false;
+	// Remesh starts from the collapsed mesh and replaces the pieces it can rebuild, so it needs the mesh before the collapse.
+	const bool bRemesh = Settings.ContainsByPredicate([](const UChiffonSetting* S) { return S && S->RemeshesMesh(); });
+	const FChiffonCookedData Unreduced = bRemesh ? Out : FChiffonCookedData();
+	if (!BuildChiffonProxy(Out, Settings, Error)) return false;
+	if (bRemesh && !BuildChiffonRemesh(Out, Unreduced, Settings, Error)) return false;
+	ColorConstraints(Out.Distances, Out.Particles.Num(), Out.DistanceColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B}; });
+	ColorConstraints(Out.Bends, Out.Particles.Num(), Out.BendColorOffsets, [](const auto& C) { return TArray<int32, TInlineAllocator<4>>{C.A, C.B, C.C, C.D}; });
+	if (!BuildChiffonSoftBody(Mesh, Settings, Out, Error)) return false;
 	if (!Validate(Out, Error)) return false;
 	UE_LOG(LogChiffonCook, Display, TEXT("M2 cook: render=%d particles=%d triangles=%d distances=%d bends=%d distanceColors=%d bendColors=%d degenerate=%d weldMisses=0"),
 		N, Out.Particles.Num(), Out.Triangles.Num(), Out.Distances.Num(), Out.Bends.Num(), Out.DistanceColorOffsets.Num() - 1, Out.BendColorOffsets.Num() - 1, Out.DegenerateTriangles);
@@ -1050,6 +1067,19 @@ bool FChiffonCooker::ReadBody(const UChiffonCookCache& Cache, FChiffonCookMesh& 
 bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body, UChiffonSetting* Setting,
 	float WeldTolerance, FChiffonMaskPreview& Out, FString& Error, int32 SoloLayer, TConstArrayView<TObjectPtr<UChiffonSetting>> OrderedSettings)
 {
+	TArray<int32> Roots;
+	if (!Setting || !BuildWeldMap(Mesh, WeldTolerance, Roots, Error))
+	{
+		Out = {};
+		return false;
+	}
+	return ComputePreviewWithRoots(Mesh, Body, Setting, Roots, Out, Error, SoloLayer, OrderedSettings);
+}
+
+bool FChiffonCooker::ComputePreviewWithRoots(const FChiffonCookMesh& Mesh, const FChiffonCookMesh* Body, UChiffonSetting* Setting,
+	TConstArrayView<int32> Roots, FChiffonMaskPreview& Out, FString& Error, int32 SoloLayer,
+	TConstArrayView<TObjectPtr<UChiffonSetting>> OrderedSettings)
+{
 	Out = {};
 	FChiffonCookedData Data;
 	if (!Setting) return false;
@@ -1059,7 +1089,7 @@ bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffon
 		for (UChiffonSetting* Card : OrderedSettings) Settings.Add(Card);
 		if (Settings.IsEmpty()) Settings.Add(Setting);
 		Out.FollowCard = Setting;
-		if (!Cook(Mesh, Body, Settings, WeldTolerance, Data, Error, true, &Out)) return false;
+		if (!CookWithRoots(Mesh, Body, Settings, Roots, Data, Error, true, &Out, true)) return false;
 		const int32 Count = Mesh.Vertices.Num();
 		Out.Selected.Init(false, Count);
 		Out.Final.Init(1.f, Count);
@@ -1079,7 +1109,7 @@ bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffon
 		if (Earlier && Earlier->bEnabled) Settings.Add(Earlier);
 	}
 	const int32 PreviewGroup = Settings.Add(Setting);
-	if (!Cook(Mesh, Body, Settings, WeldTolerance, Data, Error, true, &Out))
+	if (!CookWithRoots(Mesh, Body, Settings, Roots, Data, Error, true, &Out, true))
 	{
 		return false;
 	}
@@ -1098,7 +1128,7 @@ bool FChiffonCooker::ComputePreview(const FChiffonCookMesh& Mesh, const FChiffon
 		Alone->InitialMask = Alone->MaskLayers.Num() > 1 ? Setting->InitialMask : 1.0f;
 		FChiffonCookedData SoloData; FString SoloError;
 		Settings[PreviewGroup] = Alone;
-		if (Cook(Mesh, Body, Settings, WeldTolerance, SoloData, SoloError, true) && SoloData.RenderToParticle.Num() == NumVertices)
+		if (CookWithRoots(Mesh, Body, Settings, Roots, SoloData, SoloError, true, nullptr, true) && SoloData.RenderToParticle.Num() == NumVertices)
 		{
 			Out.Solo.Init(1.0f, NumVertices);
 			for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)

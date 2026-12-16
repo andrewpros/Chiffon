@@ -4,6 +4,11 @@
 float3 TriangleContactPosition(uint I, float3 InputX)
 {
 	uint G=Meta[I].y;
+	// XPBD handles cloth separately. In simple mode this pass also owns cloth contacts.
+	// Preserve the final pin projection even when this receiver has no faces to query.
+	uint TargetsForGroup = GroupData[G].TriangleTargets;
+	[branch] if (TargetsForGroup == 0 || (StableContacts != 0 && (TargetsForGroup & 1u) == 0))
+		return ProjectPin(I, InputX, Anchor(I));
 	float Radius=GroupData[G].Backstop.z, Best=0;
 	uint Source=0, BestFace=0;
 	float3 X=InputX, Correction=0;

@@ -106,6 +106,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	const int32 GroupCount = Deformer.Settings.Num();
 	Groups.SetNum(GroupCount);
 	Frame.Groups.Reserve(GroupCount);
+	const bool bUnsimulated = Deformer.GetSkinCollisionState() == EChiffonSkinCollisionState::Enabled;
 	Frame.CollisionRules.Reserve(GroupCount * (GroupCount + 2));
 	TMap<FName, FTransform> PosedBones;
 	for (const UChiffonSetting* Setting : Deformer.Settings)
@@ -237,7 +238,6 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 		Limits.BackstopClearanceCm = Setting->bUseBackstop ? FMath::Max(0.f, Finite(Setting->BackstopDistance, 0.f)) : -1.f;
 		Limits.BackstopRadiusCm = FMath::Max(0.f, Finite(Setting->BackstopRadius, 0.f));
 		// Both modes use the card's targets; Lightweight Mode only limits self collision (opt-in) and turns off CCD and Edge Contacts.
-		const bool bUnsimulated = Deformer.bAllowUnsimulatedMeshCollision;
 		if (Binding.Rules.Num() != GroupCount + 1 || Binding.CollisionGroups != Setting->CollisionGroups)
 		{
 			Binding.CollisionGroups = Setting->CollisionGroups;
@@ -245,7 +245,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			for (int32 Source : Binding.CollisionGroups)
 				if (Source >= 0 && Source < GroupCount) Binding.Rules[Source + 1] = 1;
 		}
-		Binding.Rules[0] = bUnsimulated && Setting->bCollideWithBodySections;
+		Binding.Rules[0] = bUnsimulated && Setting->RequestsUnsimulatedParts();
 		Binding.Rules[Group + 1] = bSelf;
 		for (int32 Target : Setting->CollisionGroups)
 			if (Target != Group && Deformer.Settings.IsValidIndex(Target)) Binding.Rules[Target + 1] = Deformer.Settings[Target]->IsSimulated();

@@ -33,18 +33,6 @@ void FChiffonSolverRecorder::ChooseCollision()
 	SurfaceVertexCount = Data->RenderToParticle.Num() + BodyVertexCount;
 	if (!bTriangles) State.FrameSkin.SafeRelease();
 	if (!bRunSolver) return;
-	if (bTriangles)
-	{
-		const int32 Groups = Frame.Groups.Num();
-		for (int32 Group = 0; Group < Groups; ++Group)
-		{
-			const int32 Row = Group * (Groups + 2);
-			bSkinnedContacts |= Frame.CollisionRules[Row] != 0 || Frame.CollisionRules[Row + Groups + 1] != 0;
-			for (int32 Source = 1; !bMovingSurfaces && Source <= Groups; ++Source)
-				bMovingSurfaces = Frame.CollisionRules[Row + Source] != 0;
-			if (bMovingSurfaces && bSkinnedContacts) break;
-		}
-	}
 	bClothContacts = bTriangles && bMovingSurfaces && CVarClothContacts.GetValueOnRenderThread() != 0;
 	bStableContacts = bClothContacts;
 	bClothEdges = bClothContacts && CVarClothEdgeContacts.GetValueOnRenderThread() != 0 && Frame.HasEdgeContacts();

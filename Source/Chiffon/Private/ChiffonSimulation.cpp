@@ -88,7 +88,7 @@ struct FChiffonGpuGroup
 	FVector4f Backstop, Springs, TipVariation;
 	FVector4f SoftMaterial, SoftVolume, SoftLump;
 	float SoftLimit;
-	uint32 EdgeContacts, ContinuousContacts, Padding;
+	uint32 EdgeContacts, ContinuousContacts, TriangleTargets;
 };
 static_assert(sizeof(FChiffonGpuGroup) == 13 * 16);
 
@@ -100,6 +100,7 @@ struct FChiffonGroupUpload
 	bool bSkinNormals = false;
 	const TArray<FVector4f>* LumpParams = nullptr;
 	bool bTurn = false, bBackstop = false, bTethers = false;
+	uint32 TriangleTargets = 0;
 };
 
 static FRDGBufferSRVRef UploadGroups(FRDGBuilder& Graph, const FChiffonFrame& Frame, int32 Iterations, FChiffonGroupUpload& Upload)
@@ -140,7 +141,8 @@ static FRDGBufferSRVRef UploadGroups(FRDGBuilder& Graph, const FChiffonFrame& Fr
 		Out.SoftLimit = Upload.LumpParams ? (*Upload.LumpParams)[2 * G + 1].X : Card.SoftLimit.X;
 		Out.EdgeContacts = Card.EdgeContacts;
 		Out.ContinuousContacts = Card.ContinuousContacts;
-		Out.Padding = 0;
+		Out.TriangleTargets = Frame.TriangleTargets(G);
+		Upload.TriangleTargets |= Out.TriangleTargets;
 	}
 	if (Packed.IsEmpty()) Packed.AddZeroed();
 	return Graph.CreateSRV(ChiffonQueue::Upload(Graph, TEXT("Chiffon.GroupData"), sizeof(FChiffonGpuGroup),
@@ -483,6 +485,8 @@ void FChiffonSolverRecorder::BindFrame(FRDGBufferRef SkinPositions, FRDGBufferRe
 	Upload.bSkinNormals = Data->HasSkinNormals();
 	Upload.LumpParams = bSoftLump ? &State.LastSoftLumps : nullptr;
 	Common.GroupData = UploadGroups(GraphBuilder, Frame, NumIterations, Upload);
+	bSkinnedContacts = (Upload.TriangleTargets & FChiffonFrame::SkinnedTarget) != 0;
+	bMovingSurfaces = (Upload.TriangleTargets & FChiffonFrame::ClothTarget) != 0;
 	bTurn = Upload.bTurn;
 	bBackstop = Upload.bBackstop;
 	bStrainEnabled = bRunSolver && Upload.bTethers && CVarStrainLimit.GetValueOnRenderThread() != 0;
