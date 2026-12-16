@@ -5,6 +5,45 @@
 // Pure kernels mirrored by ChiffonSolverMath.ush and exercised by Chiffon.Solver.MathParity.
 namespace ChiffonSolverMath
 {
+// Convert last component space into current component space. Keep the full angle
+// for teleport detection, but suppress sub-tolerance turns for both solvers.
+struct FComponentTurn
+{
+	FVector3f Axis = FVector3f::ZeroVector;
+	float Angle = 0.f;
+	double FullAngle = 0.;
+
+	FComponentTurn() = default;
+	FComponentTurn(const FQuat& Current, const FQuat& Previous)
+	{
+		FQuat Rotation = Current.Inverse() * Previous;
+		Rotation.Normalize();
+		if (Rotation.W < 0) Rotation = FQuat(-Rotation.X, -Rotation.Y, -Rotation.Z, -Rotation.W);
+		FVector Direction;
+		Rotation.ToAxisAndAngle(Direction, FullAngle);
+		if (FullAngle <= UE_DOUBLE_KINDA_SMALL_NUMBER) return;
+		const FVector3f Turn(Direction * FullAngle);
+		Angle = Turn.Size();
+		Axis = Turn / Angle;
+	}
+};
+
+inline FVector3f InertiaTranslation(const FVector3f& ComponentShift, float Inertia, float Weight)
+{
+	return ComponentShift * (Inertia * Weight);
+}
+
+// Rest space keeps motion from feeding back into the traveling wave. An island
+// without a hard pin uses height for the phase and has no extra root fade.
+inline float WindWaveFactor(const FVector3f& Rest, float Distance, const FVector4f& Travel,
+	float WaveNumber, float StartPhase, float Time, float Weight)
+{
+	const bool bHasPin = Distance < 1.e19f;
+	const float Path = (bHasPin ? Distance : -Rest.Z) + FVector3f::DotProduct(Rest, FVector3f(Travel));
+	const float Fade = bHasPin ? FMath::Clamp(Distance * WaveNumber, 0.f, 1.f) : 1.f;
+	return Weight * Fade * FMath::Sin(StartPhase + Time * Travel.W - Path * WaveNumber);
+}
+
 // Keep the original CPU evaluation order for both curves, including the powers near stiffness 1.
 inline constexpr float MinimumScale = .0625f;
 inline constexpr float ScaleRange = 1.f - MinimumScale;

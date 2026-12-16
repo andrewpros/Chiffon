@@ -37,10 +37,13 @@ bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiff
 			}
 		}
 	}
-	Work.HashFaces.X = Work.Indices.Num();
+	Work.SkinnedFaces.X = Work.Indices.Num();
 	for (int32 F = 0; F < Data.Faces.Num(); ++F)
-		if (Needed[Data.Faces[F].W]) Work.Indices.Add(F);
-	Work.HashFaces.Y = Work.Indices.Num() - Work.HashFaces.X;
+	{
+		const uint32 G = Data.Faces[F].W;
+		if ((G == 0 || G == uint32(Groups + 1)) && Needed[G]) Work.Indices.Add(F);
+	}
+	Work.SkinnedFaces.Y = Work.Indices.Num() - Work.SkinnedFaces.X;
 	Work.MovingFaces.X = Work.Indices.Num();
 	for (int32 F = 0; F < Data.Faces.Num(); ++F)
 	{
@@ -50,6 +53,7 @@ bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiff
 		if (G > 0 && G <= uint32(Groups) && Needed[G]) Work.Indices.Add(F);
 	}
 	Work.MovingFaces.Y = Work.Indices.Num() - Work.MovingFaces.X;
+	Work.HashFaces = FIntPoint(Work.SkinnedFaces.X, Work.SkinnedFaces.Y + Work.MovingFaces.Y);
 	auto CanMove = [&](uint32 P)
 	{
 		return FMath::AsFloat(Data.Particles[P].Z) > 0 && (GroupModes[Data.Particles[P].Y] & 1u) != 0;

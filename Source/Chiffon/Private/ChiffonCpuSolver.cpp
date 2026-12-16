@@ -418,20 +418,10 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 	// A reset requested by the game (ResetSimulation) arrives as a new serial.
 	const bool bRequestedReset = Frame.ResetSerial != (Last ? Last->ResetSerial : 0u);
 	R.ResetSerial = Frame.ResetSerial;
-	// The turn that keeps a point's world position, as on the GPU (FChiffonSolverRecorder::PrepareHistory).
-	FVector3f FrameTurn = FVector3f::ZeroVector;
-	double TurnAngle = 0;
-	if (Last)
-	{
-		FQuat Turn = Frame.Transform.GetRotation().GetNormalized().Inverse() * Last->Transform.GetRotation().GetNormalized();
-		Turn.Normalize();
-		if (Turn.W < 0) Turn = FQuat(-Turn.X, -Turn.Y, -Turn.Z, -Turn.W);
-		FVector Axis;
-		Turn.ToAxisAndAngle(Axis, TurnAngle);
-		if (TurnAngle > UE_DOUBLE_KINDA_SMALL_NUMBER) FrameTurn = FVector3f(Axis * TurnAngle);
-	}
+	ChiffonSolverMath::FComponentTurn FrameTurn;
+	if (Last) FrameTurn = ChiffonSolverMath::FComponentTurn(Frame.Transform.GetRotation().GetNormalized(), Last->Transform.GetRotation().GetNormalized());
 	R.bReset = !Last || bRequestedReset || Last->bUsedMorphTargets != Frame.bUseMorphTargets || !bSimulate || (Frame.TeleportDistance>0 && FVector::Dist(Last->Transform.GetLocation(), Location) > Frame.TeleportDistance)
-		|| (Frame.TeleportAngle > 0 && TurnAngle > Frame.TeleportAngle);
+		|| (Frame.TeleportAngle > 0 && FrameTurn.FullAngle > Frame.TeleportAngle);
 	R.Transform = Frame.Transform;
 	TArray<FVector3f>& Surface = S.Surface;
 	// Body faces are only read when a group collides with the body; only touched vertices are written, so skip zeroing VCount slots.
@@ -649,13 +639,12 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 		R.PreviousOffsets=Last->PreviousOffsets; R.Clock=Last->Clock;
 		const FVector3f Shift(Frame.Transform.InverseTransformVector(Location-Last->Transform.GetLocation()));
 		// Per group: the part of the turn the cloth resists (Rotation Inertia, capped by Max Rotation Speed).
-		const float Angle = FrameTurn.Size();
-		const FVector3f Axis = Angle > 0.f ? FrameTurn / Angle : FVector3f::ZeroVector;
+		const FVector3f Axis = FrameTurn.Axis;
 		TArray<float, TInlineAllocator<16>> GroupAngles;
 		TArray<FQuat4f, TInlineAllocator<16>> GroupTurns;
 		for (int32 G = 0; G < Groups; ++G)
 		{
-			const float GroupAngle = Frame.Groups[G].MotionLimits.GetResistedAngle(Angle, Delta);
+			const float GroupAngle = Frame.Groups[G].MotionLimits.GetResistedAngle(FrameTurn.Angle, Delta);
 			GroupAngles.Add(GroupAngle);
 			GroupTurns.Add(GroupAngle > 0.f ? FQuat4f(Axis, GroupAngle) : FQuat4f::Identity);
 		}
@@ -664,7 +653,7 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 			const uint32 G=Data.Particles[I].Y;
 			const float Weight = FMath::AsFloat(Data.Particles[I].Z);
 			if (Weight == 0.f) return;
-			const FVector3f D = Shift * (Frame.Groups[G].Motion.X * Weight);
+			const FVector3f D = ChiffonSolverMath::InertiaTranslation(Shift, Frame.Groups[G].Motion.X, Weight);
 			if (GroupAngles[G] == 0.f)
 			{
 				X[I]-=D; R.Previous[I]-=D;
@@ -776,15 +765,11 @@ TSharedPtr<const FChiffonCpuResult> SolveChiffonCpu(const FChiffonSimulationData
 				const FVector4f Wave = Frame.Groups[G].WindWave;
 				if (Wave.W > 0.f)
 				{
-					// Match the Verlet pass in ChiffonSimulation.usf.
-					const FVector3f Rest = Data.RestPositions[I];
 					const float Distance = Data.PinDistances.IsValidIndex(I) ? Data.PinDistances[I] : 1.e20f;
-					const bool bHasPin = Distance < 1.e19f;
-					const float Path = (bHasPin ? Distance : -Rest.Z) + FVector3f::DotProduct(Rest, FVector3f(Frame.WindTravel));
-					const float Fade = bHasPin ? FMath::Min(Distance * Wave.W, 1.f) : 1.f;
 					const float Time = bWarmup ? Ticks * Step : Tick * Step + (Sub + 1) * Dt;
-					const float Phase = Plan.WindStartPhase + Time * Frame.WindTravel.W - Path * Wave.W;
-					Motion += FVector4f(FVector3f(Wave) * (Weight * Fade * FMath::Sin(Phase)), 0.f);
+					const float Factor = ChiffonSolverMath::WindWaveFactor(Data.RestPositions[I], Distance, Frame.WindTravel,
+						Wave.W, Plan.WindStartPhase, Time, Weight);
+					Motion += FVector4f(FVector3f(Wave) * Factor, 0.f);
 				}
 				const float VelocityScale = Tick == 0 && Sub == 0 && !bWarmup ? Plan.FirstVelocityScale : 1.f;
 				FVector3f V=(Old-R.Previous[I])*VelocityScale*FMath::Pow(1.f-Motion.W,Dt*60.f);

@@ -31,7 +31,7 @@ struct FCollisionTestMesh : FChiffonSimulationData
 {
 	FCollisionTestMesh() = default;
 	explicit FCollisionTestMesh(const FChiffonSimulationData& Source) : FChiffonSimulationData(Source) {}
-	TArray<FVector4f> Groups;
+	TArray<FVector4f> Groups, SkinSurface;
 };
 
 TSharedPtr<FCollisionTestMesh, ESPMode::ThreadSafe> MakeCollisionSheets(int32 Side)
@@ -139,12 +139,13 @@ struct FCollisionRun
 	TArray<double> Milliseconds;
 	TArray<TArray<double>> PassMilliseconds;
 	TArray<uint64> Counters;
+	uint64 HashFaces = 0;
 	FChiffonCollisionWork Work;
 	bool bOK = true;
 };
 
 FCollisionRun RunCollisionSheets(TSharedPtr<const FCollisionTestMesh, ESPMode::ThreadSafe> Data,
-	int32 Side, int32 Mode, bool bCompact, bool bAnimateRules, int32 Frames, bool bCache = false, int32 Capacity = 64, bool bCounters = false, bool bFastMotion = false, float Margin = 1.f, int32 Iterations = 4, bool bStable = false, bool bFreeContact = false, float Thickness = 0.5f, float GravityZ = 0.f, bool bCapsuleFixture = false, float StretchSlack = -1.f, bool bJacobi = false, int32 EdgeFixture = 0, bool bCCD = true, int32 EdgeSolver = 2, int32 EdgeCapacity = 64, const FChiffonFrame* AssetFrame = nullptr, bool bPassTiming = false)
+	int32 Side, int32 Mode, int32 CompactMode, bool bAnimateRules, int32 Frames, int32 CacheMode = 0, int32 Capacity = 64, bool bCounters = false, bool bFastMotion = false, float Margin = 1.f, int32 Iterations = 4, bool bStable = false, bool bFreeContact = false, float Thickness = 0.5f, float GravityZ = 0.f, bool bCapsuleFixture = false, float StretchSlack = -1.f, bool bJacobi = false, int32 EdgeFixture = 0, bool bCCD = true, int32 EdgeSolver = 2, int32 EdgeCapacity = 64, const FChiffonFrame* AssetFrame = nullptr, bool bPassTiming = false)
 {
 	// bStable: cloth surfaces use the XPBD cloth contacts; otherwise the simple contact also used for skinned surfaces.
 	IConsoleVariable* ClothContacts = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.ClothContacts"));
@@ -159,10 +160,10 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FCollisionTestMesh, ESPMode::T
 	CacheMargin->Set(Margin, ECVF_SetByConsole, TestTag);
 	IConsoleVariable* CacheSwitch = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.CandidateCache"));
 	IConsoleVariable* CacheCapacity = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.CandidateCapacity"));
-	CacheSwitch->Set(bCache ? 1 : 0, ECVF_SetByConsole, TestTag);
+	CacheSwitch->Set(CacheMode, ECVF_SetByConsole, TestTag);
 	CacheCapacity->Set(Capacity, ECVF_SetByConsole, TestTag);
 	IConsoleVariable* Switch = IConsoleManager::Get().FindConsoleVariable(TEXT("chiffon.CompactCollision"));
-	Switch->Set(bCompact ? 1 : 0, ECVF_SetByConsole, TestTag);
+	Switch->Set(CompactMode, ECVF_SetByConsole, TestTag);
 	ENQUEUE_RENDER_COMMAND(ChiffonCollisionTest)([&](FRHICommandListImmediate& RHICmdList)
 	{
 		FChiffonFrame Frame = AssetFrame ? *AssetFrame : MakeCollisionFrame(*Data, Mode);
@@ -224,11 +225,16 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FCollisionTestMesh, ESPMode::T
 				X.X += 0.1f * FMath::Sin(Tick * 0.1f);
 				Skin.Emplace(X, 1);
 			}
+			for (FVector4f V : Data->SkinSurface)
+			{
+				V.Z += 0.15f * FMath::Sin(Tick * 0.6f);
+				Skin.Add(V);
+			}
 			FRDGBuilder GraphBuilder(RHICmdList);
 			auto* Targets = CreateStructuredBuffer(GraphBuilder, TEXT("CollisionTest.Skin"), sizeof(FVector4f), Skin.Num(), Skin.GetData(), Skin.Num() * sizeof(FVector4f));
-			auto* Output = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(4, Count * 3), TEXT("CollisionTest.Output"));
+			auto* Output = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(4, Skin.Num() * 3), TEXT("CollisionTest.Output"));
 			GraphBuilder.ConvertToExternalBuffer(Output); // Keep the production output pass in the measured graph.
-			auto* Tangents = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(8, Count * 2), TEXT("CollisionTest.Tangents"));
+			auto* Tangents = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateBufferDesc(8, Skin.Num() * 2), TEXT("CollisionTest.Tangents"));
 			Queries.Add(Pool->AllocateQuery()); Queries.Add(Pool->AllocateQuery());
 			FRHIRenderQuery* Begin = Queries[2 * Tick].GetQuery();
 			FRHIRenderQuery* End = Queries[2 * Tick + 1].GetQuery();
@@ -271,6 +277,7 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FCollisionTestMesh, ESPMode::T
 			if (bPassTiming)
 			{
 				const auto& Timing = *PassTimings[Tick];
+				Result.HashFaces += Timing.HashFaces;
 				for (int32 Q = 0; Q < Timing.Types.Num(); ++Q)
 				{
 					uint64 A = 0, B = 0;
@@ -423,6 +430,87 @@ bool FChiffonCoarseStretchTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Coarse surface paths preserve slack in folds"), bSurfaceLength);
 	TestTrue(TEXT("Children interpolate more than one parent"), bBlendedChild);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChiffonSplitHashTest, "Chiffon.Solver.SplitHash", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FChiffonSplitHashTest::RunTest(const FString& Parameters)
+{
+	constexpr int32 Side = 8, Frames = 10;
+	const auto Data = MakeCollisionSheets(Side);
+	// Stagger the sheets. Coincident vertices make several adjacent contacts tie on
+	// every vertex, so even two reference runs can pick different reduction orders.
+	for (int32 P = Side * Side; P < 2 * Side * Side; ++P)
+		Data->RestPositions[P] += FVector3f(0.41f, 0.28f, 0.f);
+	const uint32 Base = Data->RenderToParticle.Num();
+	for (int32 Y = 0; Y < Side; ++Y) for (int32 X = 0; X < Side; ++X)
+	{
+		Data->RenderToParticle.Add(INDEX_NONE);
+		Data->SkinSurface.Emplace(X * 1.5f - 0.34f, Y * 1.5f - 0.25f, -0.35f, 1.f);
+		if (X == 0 || Y == 0) continue;
+		const uint32 D = Base + Y * Side + X;
+		Data->Faces.Add({D - Side - 1, D - Side, D - 1, 0});
+		Data->Faces.Add({D - Side, D, D - 1, 0});
+		Data->FaceEdges.Add(0);
+		Data->FaceEdges.Add(0);
+	}
+	for (int32 Mode : {1, 2})
+	{
+		auto Frame = MakeCollisionFrame(*Data, Mode);
+		Frame.CollisionRules[0] = 1;
+		auto Run = [&](int32 CompactMode, int32 CacheMode = 0, int32 Capacity = 64)
+		{
+			return RunCollisionSheets(Data, Side, Mode, CompactMode, false, Frames, CacheMode, Capacity, true, false, 1.f, 4, true,
+				false, 0.5f, 0.f, false, -1.f, false, 0, true, 2, 64, &Frame, true);
+		};
+		const auto Reference = Run(0);
+		const auto Repeat = Run(0);
+		const auto Split = Run(-1, 1);
+		const auto Cached = Run(-1, 2);
+		const auto Overflow = Run(1, 2, 1);
+		if (!TestTrue(TEXT("Read back both mixed contact runs"), Reference.bOK && Split.bOK &&
+			Reference.Positions.Num() == Frames && Split.Positions.Num() == Frames && Repeat.bOK && Cached.bOK && Overflow.bOK &&
+			Repeat.Positions.Num() == Frames && Cached.Positions.Num() == Frames && Overflow.Positions.Num() == Frames)) return false;
+		const auto& Work = Split.Work;
+		TestEqual(TEXT("Skin range"), Work.SkinnedFaces.Y, 2 * (Side - 1) * (Side - 1));
+		TestEqual(TEXT("Disjoint cloth range"), Work.MovingFaces.X, Work.SkinnedFaces.Y);
+		TestEqual(TEXT("Only intended cloth sheets"), Work.MovingFaces.Y, Work.SkinnedFaces.Y * 2);
+		TestEqual(TEXT("Default split dispatch omits unrelated sheets"), Work.HashFaces.Y, 3 * Work.SkinnedFaces.Y);
+		TestTrue(TEXT("Both surfaces make contact"), Split.Counters[0] > 0 && Split.Counters[8] > 0);
+		// Use the reference dispatches to count substeps, including any warm-up ticks.
+		const uint64 Steps = Reference.HashFaces / Data->Faces.Num() / 4;
+		TestTrue(TEXT("One skin build per tick, four moving builds"), Steps > 0 &&
+			Split.HashFaces == Steps * (Work.SkinnedFaces.Y + Work.MovingFaces.Y * 4));
+		auto Compare = [&](const FCollisionRun& Other, const TCHAR* Label)
+		{
+			float Error = 0.f;
+			double Hash = 0., Build = 0., Solve = 0., Skin = 0.;
+			for (int32 T = 0; T < Frames; ++T)
+			{
+				const auto& Ms = Other.PassMilliseconds[T];
+				Hash += Ms[ChiffonPass::Hash];
+				Build += Ms[ChiffonPass::ContactBuild];
+				Solve += Ms[ChiffonPass::ContactSolve] + Ms[ChiffonPass::ContactApply];
+				Skin += Ms[ChiffonPass::TriangleContact];
+				for (int32 P = 0; P < Data->Particles.Num(); ++P)
+				{
+					const FVector3f Delta(Other.Positions[T][P] - Reference.Positions[T][P]);
+					if (Delta.ContainsNaN()) return TestTrue(TEXT("Finite mixed contacts"), false);
+					Error = FMath::Max(Error, Delta.Size());
+				}
+			}
+			AddInfo(FString::Printf(TEXT("Mixed GPU %s edge=%d hashFaces=%llu maxErrorCm=%.7f hashMs=%.4f clothBuildMs=%.4f solveMs=%.4f skinMs=%.4f reuse=%llu overflow=%llu"),
+				Label, Mode == 2, Other.HashFaces, Error, Hash / Frames, Build / Frames, Solve / Frames, Skin / Frames, Other.Counters[13], Other.Counters[17]));
+			return TestTrue(TEXT("Mixed contacts match combined hash within 0.01 cm"), Error < 0.01f);
+		};
+		Compare(Repeat, TEXT("Reference"));
+		Compare(Split, TEXT("Split"));
+		Compare(Cached, TEXT("Cached"));
+		Compare(Overflow, TEXT("Overflow"));
+		TestTrue(TEXT("Default mixed contacts avoid cache writes"), Split.Counters[13] == 0 && Split.Counters[14] == 0);
+		TestTrue(TEXT("Mixed skin candidates reused"), Cached.Counters[13] > 0 && Cached.Counters[14] > 0);
+		TestTrue(TEXT("Mixed skin overflow uses full traversal"), Overflow.Counters[17] > 0 && Overflow.Counters[15] > 0);
+	}
 	return !HasAnyErrors();
 }
 

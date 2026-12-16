@@ -121,7 +121,6 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<int4>, ContactDeltas)
 		SHADER_PARAMETER(uint32, CandidateCapacity)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, CandidateFaces)
-		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, CandidateBounds)
 		SHADER_PARAMETER(float, CandidateMargin)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, CandidateQueries)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, ContactTotals)
@@ -194,7 +193,7 @@ public:
 		const int32 Pass = Permutation.Get<FPass>();
 		return SupportsChiffonShaders(Parameters.Platform) &&
 			(!Permutation.Get<FCompactCollision>() || Pass == ChiffonPass::Hash || Pass == ChiffonPass::TriangleContact || Pass == ChiffonPass::RefreshFaces) &&
-			(!Permutation.Get<FCandidateCache>() || Pass == ChiffonPass::Hash || Pass == ChiffonPass::TriangleContact || (Pass == ChiffonPass::ParticleFinish && Permutation.Get<FFuseContacts>())) &&
+			(!Permutation.Get<FCandidateCache>() || Pass == ChiffonPass::TriangleContact || (Pass == ChiffonPass::ParticleFinish && Permutation.Get<FFuseContacts>())) &&
 			(!Permutation.Get<FFuseContacts>() || Pass == ChiffonPass::ParticleFinish) &&
 			(!Permutation.Get<FEarlyStiffness>() || Pass == ChiffonPass::Jacobi || Pass == ChiffonPass::Colored);
 	}

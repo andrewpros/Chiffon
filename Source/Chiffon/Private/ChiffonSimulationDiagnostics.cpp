@@ -15,6 +15,7 @@
 
 namespace
 {
+TAutoConsoleVariable<int32> CVarProfileCollision(TEXT("chiffon.ProfileCollision"), 0, TEXT("Increment to time hash construction, candidate search, contact solves and skin projections on one RDG compute frame."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarProfileEdges(TEXT("chiffon.ProfileEdges"), 0, TEXT("Increment to measure edge candidate/build/solve GPU passes for one frame without blocking."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarDumpSolver(TEXT("chiffon.DumpSolver"), 0, TEXT("Write ValidateSolver snapshots under Chiffon/Saved/SolverDump when enabled."), ECVF_RenderThreadSafe);
 TAutoConsoleVariable<int32> CVarDebug(TEXT("chiffon.Debug"), 0, TEXT("Bit mask: 1 particles, 2 constraints, 4 capsules, 8 hash cells, 16 preset mask, 32 final mask"), ECVF_RenderThreadSafe);
@@ -22,10 +23,12 @@ TAutoConsoleVariable<int32> CVarLogTiming(TEXT("chiffon.LogTiming"), 0, TEXT("De
 TAutoConsoleVariable<int32> CVarValidateSolver(TEXT("chiffon.ValidateSolver"), 0, TEXT("Increment to validate GPU output, pins and welded seams once"), ECVF_RenderThreadSafe);
 }
 
-bool NeedsChiffonEdgeProfile(const FChiffonSimulationState& State)
+bool NeedsChiffonPassProfile(const FChiffonSimulationState& State)
 {
-	const int32 Request = CVarProfileEdges.GetValueOnRenderThread();
-	return Request > 0 && Request != State.EdgeProfileRequest;
+	const int32 Edges = CVarProfileEdges.GetValueOnRenderThread();
+	const int32 Collision = CVarProfileCollision.GetValueOnRenderThread();
+	return GSupportsTimestampRenderQueries && ((Edges > 0 && Edges != State.EdgeProfileRequest) ||
+		(Collision > 0 && Collision != State.CollisionProfileRequest));
 }
 
 bool NeedsChiffonRenderDiagnostics(const FChiffonSimulationState& State)
@@ -95,7 +98,7 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 			}
 			MaxPinError = FMath::Max(MaxPinError, FMath::Max(0.0f, Offset - Radius));
 		}
-		const auto* Totals=static_cast<const uint32*>(State.ContactReadback->Lock(52));
+		const auto* Totals=static_cast<const uint32*>(State.ContactReadback->Lock(18 * sizeof(uint32)));
 		if (Sample.HasEdgeContacts()) UE_LOG(LogChiffonSolver,Display,TEXT("Edge manifold request=%d constraints=%u swept=%u conservative=%u overflowEdges=%u"),State.Request,Totals[10],Totals[11],Totals[9],Totals[12]);
 		const auto* Tangents=static_cast<const int16*>(State.TangentReadback->Lock(ReadData.RenderToParticle.Num()*16));
 		float NormalError=0, OrthogonalError=0;
@@ -118,6 +121,9 @@ void ConsumeReadback(FChiffonSimulationState& State, const FModes& Modes)
 		{
 			UE_LOG(LogChiffonSolver, Display, TEXT("Candidate cache %s reused=%u rebuilt=%u motionOrOverflowFallback=%u bucketNodes=%u surfaceMotion=%u queryMoved=%u overflow=%u"), *ReadData.Name, Totals[4], Totals[5], Totals[6], Totals[7], Totals[8], Totals[9], Totals[10]);
 		}
+		if (Totals[13] + Totals[14] + Totals[15] > 0)
+			UE_LOG(LogChiffonSolver, Display, TEXT("Skin candidate cache %s reused=%u rebuilt=%u fallback=%u bucketNodes=%u overflow=%u"),
+				*ReadData.Name, Totals[13], Totals[14], Totals[15], Totals[16], Totals[17]);
 		State.ContactReadback->Unlock(); State.TangentReadback->Unlock();
 		State.ContactReadback.Reset(); State.TangentReadback.Reset();
 		const int32 Debug = CVarDebug.GetValueOnRenderThread();
@@ -340,7 +346,7 @@ void EnqueueReadback(FRDGBuilder& GraphBuilder, FChiffonSimulationState& State, 
 		State.Request = Request; State.ReadbackData = Data; State.ValidationFrame = Frame;
 		State.ContactReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.Contacts"));
 		State.TangentReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.Tangents"));
-		AddEnqueueCopyPass(GraphBuilder, State.ContactReadback.Get(), Totals, 52);
+		AddEnqueueCopyPass(GraphBuilder, State.ContactReadback.Get(), Totals, 18 * sizeof(uint32));
 		AddEnqueueCopyPass(GraphBuilder, State.TangentReadback.Get(), OutputTangents, Data->RenderToParticle.Num() * 16);
 		State.PositionReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.SolverReadback"));
 		State.TargetReadback = MakeUnique<FRHIGPUBufferReadback>(TEXT("Chiffon.TargetReadback"));
@@ -409,40 +415,58 @@ void TrackVertices(FRDGBuilder& GraphBuilder, FChiffonSimulationState& State, co
 	}
 }
 
-void ConsumeEdgeProfile(FChiffonSimulationState& State)
+bool IsCollisionPass(int32 Type)
 {
-	if (!State.EdgeProfileQueries.IsEmpty())
-	{
-		uint64 Last=0;
-		if (RHIGetRenderQueryResult(State.EdgeProfileQueries.Last().GetQuery(),Last,false))
-		{
-			double Milliseconds[6]={}; bool Ready=true;
-			for (int32 Q=0; Q<State.EdgeProfileTypes.Num(); ++Q)
-			{
-				uint64 Begin=0,End=0;
-				const bool PairReady=RHIGetRenderQueryResult(State.EdgeProfileQueries[Q*2].GetQuery(),Begin,false) && RHIGetRenderQueryResult(State.EdgeProfileQueries[Q*2+1].GetQuery(),End,false);
-				Ready &= PairReady;
-				if (PairReady && End>=Begin) Milliseconds[State.EdgeProfileTypes[Q]-ChiffonPass::EdgeContactBuild]+=double(End-Begin)/1000.;
-			}
-			if (Ready)
-			{
-				UE_LOG(LogChiffonSolver,Display,TEXT("Edge GPU profile request=%d ticks=%u serialBuildMs=%.4f solveMs=%.4f candidatesMs=%.4f narrowMs=%.4f boundsMs=%.4f refitMs=%.4f"),State.EdgeProfileRequest,State.EdgeProfileTicks,Milliseconds[0],Milliseconds[1],Milliseconds[2],Milliseconds[3],Milliseconds[4],Milliseconds[5]);
-				State.EdgeProfileQueries.Reset(); State.EdgeProfileTypes.Reset(); State.EdgeProfilePool.SafeRelease();
-			}
-		}
-	}
+	using namespace ChiffonPass;
+	return Type == Hash || Type == GroupBounds || Type == RefreshFaces || Type == TriangleContact ||
+		Type == CapsulePushOut || (Type >= ContactBuild && Type <= EdgeBoundsRefit);
 }
 
-bool BeginEdgeProfile(FChiffonSimulationState& State, uint32 Ticks, uint32 NumSubsteps, uint32 SolvesPerSubstep, uint32 EdgeLeafBase)
+void ConsumePassProfile(FChiffonSimulationState& State)
 {
-	const int32 Request = CVarProfileEdges.GetValueOnRenderThread();
-	if (!GSupportsTimestampRenderQueries || Request <= 0 || Request == State.EdgeProfileRequest || !State.EdgeProfileQueries.IsEmpty()) return false;
-	State.EdgeProfileRequest = Request;
-	State.EdgeProfileTicks = Ticks;
-	uint32 BuildPasses = 4;
-	for (uint32 Level = EdgeLeafBase / 2; Level > 0; Level /= 2) ++BuildPasses;
-	State.EdgeProfilePool = RHICreateRenderQueryPool(RQT_AbsoluteTime, NumSubsteps * (SolvesPerSubstep + BuildPasses) * 2);
-	return true;
+	if (State.PassProfileQueries.IsEmpty()) return;
+	uint64 Last = 0;
+	if (!RHIGetRenderQueryResult(State.PassProfileQueries.Last().GetQuery(), Last, false)) return;
+	double Ms[SkinRepeatTiming + 1] = {};
+	for (int32 Q = 0; Q < State.PassProfileTypes.Num(); ++Q)
+	{
+		uint64 Begin = 0, End = 0;
+		if (!RHIGetRenderQueryResult(State.PassProfileQueries[Q * 2].GetQuery(), Begin, false) ||
+			!RHIGetRenderQueryResult(State.PassProfileQueries[Q * 2 + 1].GetQuery(), End, false)) return;
+		if (End >= Begin) Ms[State.PassProfileTypes[Q]] += double(End - Begin) / 1000.;
+	}
+	using namespace ChiffonPass;
+	if (State.bTimingEdges)
+	{
+		UE_LOG(LogChiffonSolver, Display, TEXT("Edge GPU profile request=%d ticks=%u serialBuildMs=%.4f solveMs=%.4f candidatesMs=%.4f narrowMs=%.4f boundsMs=%.4f refitMs=%.4f"),
+			State.EdgeProfileRequest, State.PassProfileTicks, Ms[EdgeContactBuild], Ms[EdgeContactSolve], Ms[EdgeCandidates], Ms[EdgeNarrowPhase], Ms[EdgeBounds], Ms[EdgeBoundsRefit]);
+	}
+	if (State.bTimingCollision)
+	{
+		UE_LOG(LogChiffonSolver, Display, TEXT("Collision GPU profile %s request=%d ticks=%u hashMs=%.4f skinHashMs=%.4f boundsMs=%.4f clothBuildMs=%.4f clothSolveMs=%.4f applyMs=%.4f skinFirstMs=%.4f skinRepeatMs=%.4f edgeBuildMs=%.4f edgeSolveMs=%.4f refreshMs=%.4f capsulePassMs=%.4f"),
+			*State.ProfileMesh, State.CollisionProfileRequest, State.PassProfileTicks, Ms[Hash], Ms[SkinHashTiming], Ms[GroupBounds],
+			Ms[ContactBuild], Ms[ContactSolve], Ms[ContactClamp] + Ms[ContactApply], Ms[TriangleContact], Ms[SkinRepeatTiming],
+			Ms[EdgeContactBuild] + Ms[EdgeCandidates] + Ms[EdgeNarrowPhase] + Ms[EdgeBounds] + Ms[EdgeBoundsRefit],
+			Ms[EdgeContactSolve] + Ms[EdgeJacobi], Ms[RefreshFaces], Ms[CapsulePushOut]);
+	}
+	State.PassProfileQueries.Reset();
+	State.PassProfileTypes.Reset();
+	State.PassProfilePool.SafeRelease();
+}
+
+void BeginPassProfile(FChiffonSimulationState& State, const FString& Mesh, uint32 Ticks, bool bEdges)
+{
+	const int32 Edges = CVarProfileEdges.GetValueOnRenderThread();
+	const int32 Collision = CVarProfileCollision.GetValueOnRenderThread();
+	State.bTimingEdges = bEdges && Edges > 0 && Edges != State.EdgeProfileRequest;
+	State.bTimingCollision = Collision > 0 && Collision != State.CollisionProfileRequest;
+	// An instance without edge contacts must not keep falling back to the graphics pipe.
+	if (Edges > 0) State.EdgeProfileRequest = Edges;
+	if (State.bTimingCollision) State.CollisionProfileRequest = Collision;
+	if (!State.bTimingCollision && !State.bTimingEdges) return;
+	State.ProfileMesh = Mesh;
+	State.PassProfileTicks = Ticks;
+	State.PassProfilePool = RHICreateRenderQueryPool(RQT_AbsoluteTime);
 }
 }
 #endif

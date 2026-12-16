@@ -114,6 +114,7 @@ struct FChiffonPassTiming
 	FRenderQueryPoolRHIRef Pool;
 	TArray<FRHIPooledRenderQuery> Queries;
 	TArray<int32> Types;
+	uint64 HashFaces = 0;
 };
 #endif
 
@@ -357,7 +358,9 @@ struct FChiffonCollisionWork
 {
 	TArray<uint32> Rules, Indices;
 	TArray<uint32, TInlineAllocator<16>> GroupModes;
-	FIntPoint HashFaces = FIntPoint::ZeroValue, MovingFaces = FIntPoint::ZeroValue, Particles = FIntPoint::ZeroValue;
+	// HashFaces is the concatenation of SkinnedFaces and MovingFaces, with no duplicate indices.
+	FIntPoint HashFaces = FIntPoint::ZeroValue, SkinnedFaces = FIntPoint::ZeroValue;
+	FIntPoint MovingFaces = FIntPoint::ZeroValue, Particles = FIntPoint::ZeroValue;
 	TRefCountPtr<FRDGPooledBuffer> Buffer;
 	uint32 Rebuilds = 0;
 	bool bValid = false;
@@ -375,9 +378,6 @@ struct FChiffonSimulationState
 	FChiffonCollisionWork CollisionWork;
 	int32 CollisionWorkStatsRequest = 0;
 	int32 DispatchLogRequest = 0;
-	/** Faces per face group (Faces[].W) of Data, for sizing the self-collision hash by the faces it inserts. */
-	TArray<uint32> FaceGroupCounts;
-	const FChiffonSimulationData* FaceGroupCountsData = nullptr;
 	TRefCountPtr<FRDGPooledBuffer> SoftInterior, SoftPrevious, PreviousSoftOffsets;
 	/** Whole-body swing state, ChiffonSoftLumpStride float4 per group. Released when no card has used it for a while. */
 	TRefCountPtr<FRDGPooledBuffer> SoftLumpState;
@@ -403,11 +403,13 @@ struct FChiffonSimulationState
 	/** FChiffonFrame::ResetSerial of the last requested reset this history has taken. */
 	uint32 ResetSerial = 0;
 #if !UE_BUILD_SHIPPING
-	FRenderQueryPoolRHIRef EdgeProfilePool;
-	TArray<FRHIPooledRenderQuery> EdgeProfileQueries;
-	TArray<int32> EdgeProfileTypes;
-	int32 EdgeProfileRequest = 0;
-	uint32 EdgeProfileTicks = 0;
+	FRenderQueryPoolRHIRef PassProfilePool;
+	TArray<FRHIPooledRenderQuery> PassProfileQueries;
+	TArray<int32> PassProfileTypes;
+	int32 EdgeProfileRequest = 0, CollisionProfileRequest = 0;
+	bool bTimingCollision = false, bTimingEdges = false;
+	FString ProfileMesh;
+	uint32 PassProfileTicks = 0;
 	TUniquePtr<FRHIGPUBufferReadback> PositionReadback, TargetReadback, SkinReadback, RenderReadback, ContactReadback, TangentReadback;
 	/** chiffon.LogTiming 2: rendered positions of a few vertices per frame (ring of readbacks). */
 	static constexpr int32 NumTrackSlots = 8;
@@ -443,7 +445,7 @@ bool AddChiffonSimulationPasses(FRDGBuilder& GraphBuilder, ERHIFeatureLevel::Typ
 	FRDGBufferRef DisplaySkin = nullptr);
 
 #if !UE_BUILD_SHIPPING
-bool NeedsChiffonEdgeProfile(const FChiffonSimulationState& State);
+bool NeedsChiffonPassProfile(const FChiffonSimulationState& State);
 bool NeedsChiffonRenderDiagnostics(const FChiffonSimulationState& State);
 #endif
 

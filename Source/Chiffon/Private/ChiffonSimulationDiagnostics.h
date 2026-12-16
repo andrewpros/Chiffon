@@ -7,7 +7,7 @@ DECLARE_LOG_CATEGORY_EXTERN(LogChiffonSolver, Log, All);
 #if !UE_BUILD_SHIPPING
 /**
  * Optional solver diagnostics behind the chiffon.* debug console variables: GPU readback checks, debug drawing,
- * edge pass timing and vertex tracking. They only read solver results; nothing here changes the simulation.
+ * collision pass timing and vertex tracking. They only read solver results; nothing here changes the simulation.
  */
 namespace ChiffonDiagnostics
 {
@@ -25,8 +25,11 @@ void EnqueueReadback(FRDGBuilder& GraphBuilder, FChiffonSimulationState& State, 
 void LogTiming(const FChiffonSimulationData& Data, const FChiffonStepPlan& Plan, bool bNewFrame, float DeltaSeconds, double Move, int32 MaxUpdates);
 /** chiffon.LogTiming 2: logs the rendered positions of a free, a half-pinned and a pinned vertex. */
 void TrackVertices(FRDGBuilder& GraphBuilder, FChiffonSimulationState& State, const FChiffonSimulationData& Data, const FChiffonFrame& Frame, FRDGBufferRef OutputPositions);
-void ConsumeEdgeProfile(FChiffonSimulationState& State);
-/** Returns whether the edge passes of this frame are timed. */
-bool BeginEdgeProfile(FChiffonSimulationState& State, uint32 Ticks, uint32 NumSubsteps, uint32 SolvesPerSubstep, uint32 EdgeLeafBase);
+void ConsumePassProfile(FChiffonSimulationState& State);
+/** Non-blocking timestamps share one pool for edge and full collision profiling. */
+void BeginPassProfile(FChiffonSimulationState& State, const FString& Mesh, uint32 Ticks, bool bEdges);
+bool IsCollisionPass(int32 Type);
+constexpr int32 SkinHashTiming = ChiffonPassCount;
+constexpr int32 SkinRepeatTiming = ChiffonPassCount + 1;
 }
 #endif

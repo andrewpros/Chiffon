@@ -1119,7 +1119,7 @@ void EnqueueChiffonEarlySolver(TSharedPtr<FChiffonRenderState> State, int32 LOD,
 		bUseQueue &= Frame.PreviewGrabParticle == INDEX_NONE;
 #endif
 #if !UE_BUILD_SHIPPING
-		bUseQueue &= !State->ProfilePool.IsValid() && !NeedsChiffonEdgeProfile(State->Simulation);
+		bUseQueue &= !State->ProfilePool.IsValid() && !NeedsChiffonPassProfile(State->Simulation);
 #endif
 		TSharedPtr<FChiffonGpuTime> NativeTiming;
 #if WITH_EDITOR && HAS_GPU_STATS && WITH_RHI_BREADCRUMBS

@@ -31,6 +31,20 @@ You can choose one for each swing.
 
 Steps 2 to 4 target 60 Hz and repeat according to the substep and iteration counts. Steps 3 and 4 alternate.
 
+## Profiling GPU collisions
+
+When cloth contacts and skinned surfaces are both active, the GPU builds separate spatial hashes. Cloth triangles update every substep. Unsimulated parts of the same mesh and a separate Body Mesh stay fixed within a physics tick, so their hash is built once per tick.
+
+During playback in the editor, run `chiffon.ProfileCollision 1` in the console and search the Output Log for `Collision GPU profile`. Increase the number for each new sample. Times are totals in milliseconds for the sampled frame.
+
+- `hashMs` measures the cloth or combined hash build. `skinHashMs` measures the separate skin hash build.
+- `clothBuildMs` covers cloth candidate search and contact generation. `clothSolveMs` measures the contact solve and `applyMs` covers applying corrections.
+- `skinFirstMs` and `skinRepeatMs` cover triangle search and push-out on the first and subsequent iterations of each substep.
+
+The sampled frame uses synchronous compute and a separate triangle contact pass. For normal GPU cost comparisons, exclude that frame and use the same animation interval.
+
+`chiffon.CandidateCache 1` (default) reuses candidates for simple contacts. Mode `2` also reuses skinned candidates alongside cloth contacts. Caching requires at least two iterations. Movement beyond the margin, a cell change or capacity overflow triggers a full search. Storing candidates can cost more than it saves on some meshes. Mode `0` disables caching.
+
 ## Lightweight Mode
 
 Enabled by default. GPU Lightweight Mode skips cloth bend constraints, continuous collision detection (CCD) and edge-to-edge contacts. Configured body surfaces, spheres, capsules and other swings still participate in contact. Enable **Self Collision in Lightweight Mode** on a swing to include self contact. One-way and two-way soft body contacts are available.

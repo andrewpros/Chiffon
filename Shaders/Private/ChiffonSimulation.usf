@@ -75,7 +75,6 @@ RWStructuredBuffer<uint> ContactDegrees;
 RWStructuredBuffer<int4> ContactDeltas;
 uint CandidateCapacity;
 RWStructuredBuffer<uint> CandidateFaces;
-RWStructuredBuffer<float4> CandidateBounds;
 float CandidateMargin;
 RWStructuredBuffer<float4> CandidateQueries;
 RWStructuredBuffer<uint> ContactTotals;
@@ -264,6 +263,13 @@ float3 ClampToPin(uint P, float3 X, float3 Center)
 }
 // Rotation, friction and backstop values come from the frame upload in UploadGroups.
 float3 GroupTurn(uint G) { return GroupData[G].TurnFriction.xyz * RotationFraction; }
+void ParticleInertia(uint P, out float3 Shift, out float3 Turn)
+{
+	uint G = Meta[P].y;
+	float Weight = Mask(P);
+	Shift = InertiaTranslation(ComponentDelta, GroupData[G].Motion.x, Weight);
+	Turn = GroupTurn(G) * Weight;
+}
 float GroupFriction(uint G) { return GroupData[G].TurnFriction.w; }
 float GroupBackstopClearance(uint G) { return GroupData[G].Backstop.x; }
 float GroupBackstopRadius(uint G) { return GroupData[G].Backstop.y; }
@@ -307,16 +313,6 @@ float3 ProjectPin(uint P, float3 X, float3 Center)
 	return ClampToPin(P, ProjectBackstop(P, X, Center), Center);
 }
 float SubstepStartTime(uint P) { return lerp(TickStartFrac, TickEndFrac, float(Substep) / GroupParams(P).w); }
-// Rodrigues: V turned by the rotation vector R (axis x angle in radians).
-float3 RotateByVector(float3 V, float3 R)
-{
-	float Angle = length(R);
-	if (Angle < 1.e-8) return V;
-	float3 K = R / Angle;
-	float C = cos(Angle), S = sin(Angle);
-	return V * C + cross(K, V) * S + K * dot(K, V) * (1 - C);
-}
-
 // Long range attachment: stay within the rest surface distance (plus slack) of the tether anchor's current
 // position. Measuring from the anchor's skin target instead would have to add the anchor's own swing range,
 // which grows with Max Swing Distance and made the limit ineffective for anchors that are not fully pinned.
@@ -640,9 +636,8 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	if (I >= RangeCount) return;
 	uint P = SoftParticles[I];
 	if (InvMass(P) == 0) return;
-	float Weight = Mask(P);
-	float3 Shift = ComponentDelta * (GroupData[Meta[P].y].Motion.x * Weight);
-	float3 Turn = GroupTurn(Meta[P].y) * Weight;
+	float3 Shift, Turn;
+	ParticleInertia(P, Shift, Turn);
 	SoftInterior[P].xyz = RotateByVector(SoftInterior[P].xyz, Turn) - Shift;
 	SoftPrevious[P].xyz = RotateByVector(SoftPrevious[P].xyz, Turn) - Shift;
 #elif CJ_PASS == CJ_PASS_SoftElastic
@@ -726,15 +721,8 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	float4 Wave = GroupData[Meta[I].y].WindWave;
 	[branch] if (Wave.w > 0)
 	{
-		// Rest space prevents moving particles from feeding back into their own phase.
-		// Islands without a hard pin use height instead of the unreachable distance sentinel.
-		float3 Rest = RestPositions[I];
-		float Distance = PinDistances[I];
-		bool HasPin = Distance < 1.e19f;
-		float Path = (HasPin ? Distance : -Rest.z) + dot(Rest, WindTravel.xyz);
-		float Fade = HasPin ? saturate(Distance * Wave.w) : 1;
 		float Time = TickIndex < NumTicks ? TickIndex * FrameStep + (Substep + 1) * Dt : NumTicks * FrameStep;
-		G.xyz += Wave.xyz * (Mask(I) * Fade * sin(WindStartPhase + Time * WindTravel.w - Path * Wave.w));
+		G.xyz += Wave.xyz * WindWaveFactor(RestPositions[I], PinDistances[I], WindTravel, Wave.w, WindStartPhase, Time, Mask(I));
 	}
 	float3 X = Positions[I].xyz;
 	float VelocityScale = TickIndex == 0 && Substep == 0 ? FirstVelocityScale : 1.0;
@@ -1026,9 +1014,8 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	FrameTargets[I] = float4(Targets[I].xyz, 1);
 #elif CJ_PASS == CJ_PASS_InertiaShift // Inertia: keep free particles where they were in the world while the component moves (ComponentDelta = this part of the move).
 	if (I >= NumParticles || ResetState != 0 || InvMass(I) == 0) return;
-	float Weight = Mask(I);
-	float3 Shift = ComponentDelta * (GroupData[Meta[I].y].Motion.x * Weight);
-	float3 Turn = GroupTurn(Meta[I].y) * Weight;
+	float3 Shift, Turn;
+	ParticleInertia(I, Shift, Turn);
 	if (all(Turn == 0))
 	{
 		Positions[I] -= float4(Shift, 0);

@@ -1,3 +1,29 @@
+// Mirrored by ChiffonSolverMath.h. Motion on both sides of a PIN fade is
+// weighted in angle and translation space, not by blending rotated positions.
+float3 InertiaTranslation(float3 ComponentShift, float Inertia, float Weight)
+{
+	return ComponentShift * (Inertia * Weight);
+}
+
+float WindWaveFactor(float3 Rest, float Distance, float4 Travel,
+	float WaveNumber, float StartPhase, float Time, float Weight)
+{
+	bool HasPin = Distance < 1.e19f;
+	float Path = (HasPin ? Distance : -Rest.z) + dot(Rest, Travel.xyz);
+	float Fade = HasPin ? saturate(Distance * WaveNumber) : 1;
+	return Weight * Fade * sin(StartPhase + Time * Travel.w - Path * WaveNumber);
+}
+
+// Rodrigues: V turned by the rotation vector R (axis x angle in radians).
+float3 RotateByVector(float3 V, float3 R)
+{
+	float Angle = length(R);
+	if (Angle < 1.e-8) return V;
+	float3 K = R / Angle;
+	float C = cos(Angle), S = sin(Angle);
+	return V * C + cross(K, V) * S + K * dot(K, V) * (1 - C);
+}
+
 // Reserve most of the control range for flexible motion. Recover full stiffness
 // smoothly near 1, without changing damping, motion limits or the exact endpoint.
 float ShapeStiffnessScale(float Shape)

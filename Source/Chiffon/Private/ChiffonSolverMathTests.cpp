@@ -44,7 +44,7 @@ bool FChiffonMathParity::RunTest(const FString& Parameters)
 		auto* P = Graph.AllocParameters<FChiffonMathTestCS::FParameters>();
 		P->CaseCount = Cases.Num();
 		P->Cases = Graph.CreateSRV(CreateStructuredBuffer(Graph, TEXT("Chiffon.MathCases"), Cases));
-		const uint32 Count = 2 * Cases.Num();
+		const uint32 Count = 4 * Cases.Num();
 		const uint32 Bytes = Count * sizeof(FVector4f);
 		auto* Out = Graph.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), Count), TEXT("Chiffon.MathResults"));
 		P->Results = Graph.CreateUAV(Out);
@@ -60,21 +60,35 @@ bool FChiffonMathParity::RunTest(const FString& Parameters)
 		Readback.Unlock();
 	});
 	FlushRenderingCommands();
-	if (!TestEqual(TEXT("Readback size"), Results.Num(), 2 * Cases.Num())) return false;
+	if (!TestEqual(TEXT("Readback size"), Results.Num(), 4 * Cases.Num())) return false;
 	using namespace ChiffonSolverMath;
+	const FQuat Current(FVector::UpVector, 0.75);
+	const FQuat OppositeSign(-Current.X, -Current.Y, -Current.Z, -Current.W);
+	const FComponentTurn SameRotation(Current, OppositeSign);
+	TestEqual(TEXT("Equivalent orientations cause no inertial turn"), SameRotation.Angle, 0.f);
+	const FComponentTurn InverseTurn(Current, FQuat::Identity);
+	TestEqual(TEXT("Component-space turn opposes component motion"), InverseTurn.Axis.Z * InverseTurn.Angle, -.75f, 1.e-6f);
 	for (int32 I = 0; I < Cases.Num(); ++I)
 	{
 		const FVector4f& V = Cases[I];
 		const FVector3f N(0, 1, 0), Zero(0, 0, 0);
 		const FVector3f B = BackstopPosition(FVector3f(0,V.Y,0), Zero, N, .25f, V.Z);
 		const FVector3f F = ApplyFriction(FVector3f(V.W,0,0), Zero, N, .5f, V.X);
+		// Also exercise the PIN fade, islands without a pin, and a non-axis-aligned turn.
+		const float Distance = V.W < 0.f ? 1.e20f : V.Z;
+		const float Wave = WindWaveFactor(FVector3f(V), Distance, FVector4f(.3f, -.4f, .1f, 6.5f), .43f, 1.3f, V.W, V.X);
+		const float Unpinned = WindWaveFactor(FVector3f(V), 1.e20f, FVector4f(.3f, -.4f, .1f, 6.5f), .43f, 1.3f, V.W, V.X);
+		const FVector3f Shift = InertiaTranslation(FVector3f(2, -1, .5f), .7f, V.X);
+		const FQuat4f Turn(FVector3f(0, .6f, .8f), .35f * V.X);
 		const FVector4f Expected[] = {
 			FVector4f(ShapeCompliance(V.X), PoseCompliance(V.X), TipVariationWave(FVector3f(V), FVector2f(V.Z,V.W)), B.Y),
-			FVector4f(F, ShapeStiffnessScale(V.X))
+			FVector4f(F, ShapeStiffnessScale(V.X)),
+			FVector4f(Shift, Wave),
+			FVector4f(Turn.RotateVector(FVector3f(V)) - Shift, Unpinned)
 		};
-		for (int32 K = 0; K < 8; ++K)
+		for (int32 K = 0; K < 16; ++K)
 		{
-			const float A = Expected[K / 4][K % 4], BValue = Results[2 * I + K / 4][K % 4];
+			const float A = Expected[K / 4][K % 4], BValue = Results[4 * I + K / 4][K % 4];
 			const float Floor = K < 2 ? 1.e-10f : 1.e-5f;
 			TestTrue(FString::Printf(TEXT("Case %d channel %d CPU %g GPU %g"), I, K, A, BValue),
 				FMath::Abs(A - BValue) <= Floor + 2.e-5f * FMath::Abs(A));

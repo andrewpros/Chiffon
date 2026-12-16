@@ -34,7 +34,7 @@ def valid(p, flags):
     def is_pass(*names):
         return p in (PASS[n] for n in names)
     return ((not compact or is_pass("Hash", "TriangleContact", "RefreshFaces")) and
-            (not candidates or is_pass("Hash", "TriangleContact", "RefreshFaces") or is_pass("ParticleFinish") and fused) and
+            (not candidates or is_pass("TriangleContact") or is_pass("ParticleFinish") and fused) and
             (not stiffness or is_pass("Jacobi", "Colored")) and (not fused or is_pass("ParticleFinish")))
 
 

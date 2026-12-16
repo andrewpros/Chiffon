@@ -94,7 +94,7 @@ static_assert(sizeof(FChiffonGpuGroup) == 13 * 16);
 
 struct FChiffonGroupUpload
 {
-	FVector3f FrameTurn = FVector3f::ZeroVector;
+	ChiffonSolverMath::FComponentTurn FrameTurn;
 	float Delta = 0.f;
 	bool bCollision = false;
 	bool bSkinNormals = false;
@@ -106,15 +106,13 @@ struct FChiffonGroupUpload
 static FRDGBufferSRVRef UploadGroups(FRDGBuilder& Graph, const FChiffonFrame& Frame, int32 Iterations, FChiffonGroupUpload& Upload)
 {
 	const int32 TetherMode = CVarTethers.GetValueOnRenderThread();
-	const float Angle = Upload.FrameTurn.Size();
-	const FVector3f Axis = Angle > 0.f ? Upload.FrameTurn / Angle : FVector3f::ZeroVector;
 	TArray<FChiffonGpuGroup, TInlineAllocator<8>> Packed;
 	Packed.Reserve(Frame.Groups.Num());
 	for (int32 G = 0; G < Frame.Groups.Num(); ++G)
 	{
 		const auto& Card = Frame.Groups[G];
 		const auto& Limits = Card.MotionLimits;
-		const FVector3f Turn = Axis * Limits.GetResistedAngle(Angle, Upload.Delta);
+		const FVector3f Turn = Upload.FrameTurn.Axis * Limits.GetResistedAngle(Upload.FrameTurn.Angle, Upload.Delta);
 		const float Clearance = Upload.bSkinNormals && Limits.BackstopClearanceCm >= 0.f ? Limits.BackstopClearanceCm : -1.f;
 		float Slack = Card.TetherSlack;
 		if (TetherMode == 0) Slack = -1.f;
@@ -245,14 +243,8 @@ void FChiffonSolverRecorder::PrepareHistory(bool& bReset)
 	{
 		// The turn that keeps a point's world position: new component space = Rotation^-1 * LastRotation * old.
 		const FQuat Rotation = Frame.Transform.GetRotation().GetNormalized();
-		FQuat Turn = State.Positions.IsValid() ? Rotation.Inverse() * State.LastRotation : FQuat::Identity;
-		Turn.Normalize();
-		if (Turn.W < 0) Turn = FQuat(-Turn.X, -Turn.Y, -Turn.Z, -Turn.W);
-		FVector Axis;
-		double Angle = 0;
-		Turn.ToAxisAndAngle(Axis, Angle);
-		FrameTurn = Angle > UE_DOUBLE_KINDA_SMALL_NUMBER ? FVector3f(Axis * Angle) : FVector3f::ZeroVector;
-		bTeleport |= Frame.TeleportAngle > 0 && Angle > Frame.TeleportAngle;
+		if (State.Positions.IsValid()) FrameTurn = ChiffonSolverMath::FComponentTurn(Rotation, State.LastRotation);
+		bTeleport |= Frame.TeleportAngle > 0 && FrameTurn.FullAngle > Frame.TeleportAngle;
 		State.LastRotation = Rotation;
 	}
 	if (bTeleport) UE_LOG(LogChiffonSolver, Display, TEXT("Teleport reset: %s"), *Data->Name);
@@ -541,23 +533,23 @@ void FChiffonSolverRecorder::ChooseSolver()
 	StrainScratch = bFusedStrain || CoarseLevels > 0 || bFusePasses ? GraphBuilder.CreateBuffer(
 		FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), ParticleCount), TEXT("Chiffon.StrainScratch")) : nullptr;
 	// Triangle contacts directly follow the pins only without cloth contacts (no face refresh or contact solve between them).
-	bFuseContacts = MeshSweeps == 1 && bFusePasses && (FuseMask & 8) != 0 && bTriangles && !bClothContacts && !bCompactCollision;
+	bFuseContacts = !bProfileCollision && MeshSweeps == 1 && bFusePasses && (FuseMask & 8) != 0 && bTriangles && !bClothContacts && !bCompactCollision;
 }
 
 void FChiffonSolverRecorder::Pass(int32 Type, uint32 Count, uint32 Start)
 {
 	const bool bContactPass = Type == ChiffonPass::Hash || Type == ChiffonPass::TriangleContact || Type == ChiffonPass::RefreshFaces;
-	if (bCompactCollision && bContactPass)
+	if (bCompactCollision && bContactPass && Type != ChiffonPass::Hash)
 	{
 		const auto& Work = State.CollisionWork;
-		const FIntPoint Range = Type == ChiffonPass::Hash ? Work.HashFaces : Type == ChiffonPass::TriangleContact ? Work.Particles : Work.MovingFaces;
+		const FIntPoint Range = Type == ChiffonPass::TriangleContact ? Work.Particles : Work.MovingFaces;
 		Start = Range.X; Count = Range.Y;
 	}
 	if (!Count) return;
 	++DispatchCount;
 	FChiffonSimulationCS::FPermutationDomain Permutation; Permutation.Set<FChiffonSimulationCS::FPass>(Type);
-	Permutation.Set<FChiffonSimulationCS::FCompactCollision>(bCompactCollision && bContactPass);
-	Permutation.Set<FChiffonSimulationCS::FCandidateCache>(bCandidateCache && (Type == ChiffonPass::Hash || Type == ChiffonPass::TriangleContact ||
+	Permutation.Set<FChiffonSimulationCS::FCompactCollision>((bCompactCollision && bContactPass) || (bSplitHash && Type == ChiffonPass::Hash));
+	Permutation.Set<FChiffonSimulationCS::FCandidateCache>(bCandidateCache && (Type == ChiffonPass::TriangleContact ||
 		(Type == ChiffonPass::ParticleFinish && (Common.FuseFlags & 4) != 0)));
 	Permutation.Set<FChiffonSimulationCS::FFuseContacts>(Type == ChiffonPass::ParticleFinish && (Common.FuseFlags & 4) != 0);
 	Permutation.Set<FChiffonSimulationCS::FEarlyStiffness>(bEarlyStiffness && (Type == ChiffonPass::Jacobi || Type == ChiffonPass::Colored));
@@ -604,14 +596,20 @@ void FChiffonSolverRecorder::Pass(int32 Type, uint32 Count, uint32 Start)
 	Parameters->RangeStart = Start; Parameters->RangeCount = Count; Parameters->DispatchStride = Columns * ThreadGroupSize;
 	if (bShapeCorrections) Parameters->Corrections = ShapeCorrections;
 #if !UE_BUILD_SHIPPING
-	FRHIRenderQuery* EdgeProfileEnd=nullptr;
-	if (bProfileEdges && Type>=ChiffonPass::EdgeContactBuild && Type<=ChiffonPass::EdgeBoundsRefit)
+	FRHIRenderQuery* PassProfileEnd = nullptr;
+	if ((bProfileCollision && ChiffonDiagnostics::IsCollisionPass(Type)) ||
+		(bProfileEdges && Type >= ChiffonPass::EdgeContactBuild && Type <= ChiffonPass::EdgeBoundsRefit))
 	{
-		const int32 Base=State.EdgeProfileQueries.Num();
-		State.EdgeProfileQueries.Add(State.EdgeProfilePool->AllocateQuery()); State.EdgeProfileQueries.Add(State.EdgeProfilePool->AllocateQuery());
-		State.EdgeProfileTypes.Add(Type);
-		FRHIRenderQuery* Begin=State.EdgeProfileQueries[Base].GetQuery(); EdgeProfileEnd=State.EdgeProfileQueries[Base+1].GetQuery();
-		GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.EdgeProfileBegin"),ERDGPassFlags::None,[Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
+		const int32 Base = State.PassProfileQueries.Num();
+		State.PassProfileQueries.Add(State.PassProfilePool->AllocateQuery());
+		State.PassProfileQueries.Add(State.PassProfilePool->AllocateQuery());
+		int32 TimingType = Type;
+		if (Type == ChiffonPass::Hash && bSplitHash && Common.Heads == SkinHash.Heads) TimingType = ChiffonDiagnostics::SkinHashTiming;
+		if (Type == ChiffonPass::TriangleContact && Common.ContactIteration > 0) TimingType = ChiffonDiagnostics::SkinRepeatTiming;
+		State.PassProfileTypes.Add(TimingType);
+		FRHIRenderQuery* Begin = State.PassProfileQueries[Base].GetQuery();
+		PassProfileEnd = State.PassProfileQueries[Base + 1].GetQuery();
+		GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.PassProfileBegin"),ERDGPassFlags::None,[Begin](FRHICommandList& Cmd) { Cmd.EndRenderQuery(Begin); });
 	}
 #endif
 #if WITH_DEV_AUTOMATION_TESTS
@@ -622,6 +620,7 @@ void FChiffonSolverRecorder::Pass(int32 Type, uint32 Count, uint32 Start)
 		Timing->Queries.Add(Timing->Pool->AllocateQuery());
 		Timing->Queries.Add(Timing->Pool->AllocateQuery());
 		Timing->Types.Add(Type);
+		if (Type == ChiffonPass::Hash) Timing->HashFaces += Count;
 		FRHIRenderQuery* Begin = Timing->Queries[Base].GetQuery();
 		ProfileEnd = Timing->Queries[Base + 1].GetQuery();
 		GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.ProfileBegin"), ERDGPassFlags::None,
@@ -643,7 +642,7 @@ void FChiffonSolverRecorder::Pass(int32 Type, uint32 Count, uint32 Start)
 		[ProfileEnd](FRHICommandList& Cmd) { Cmd.EndRenderQuery(ProfileEnd); });
 #endif
 #if !UE_BUILD_SHIPPING
-	if (EdgeProfileEnd) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.EdgeProfileEnd"),ERDGPassFlags::None,[EdgeProfileEnd](FRHICommandList& Cmd) { Cmd.EndRenderQuery(EdgeProfileEnd); });
+	if (PassProfileEnd) GraphBuilder.AddPass(RDG_EVENT_NAME("Chiffon.PassProfileEnd"),ERDGPassFlags::None,[PassProfileEnd](FRHICommandList& Cmd) { Cmd.EndRenderQuery(PassProfileEnd); });
 #endif
 }
 
@@ -804,10 +803,7 @@ void FChiffonSolverRecorder::RunSubstep(uint32 Tick, int32 Sub)
 #endif
 	// Rebuild the triangle hash every tick: skinned surfaces are interpolated to the tick's time.
 	if (bTriangles && !bStableContacts && (bMovingSurfaces || Sub == 0))
-	{
-		ChiffonQueue::Clear(GraphBuilder, Common.Heads, MAX_uint32, PassFlags);
-		Pass(ChiffonPass::Hash, Data->Faces.Num());
-	}
+		BuildHash(SurfaceHash);
 	for (int32 Iteration = FirstRound; Iteration < NumIterations; ++Iteration) RunIteration(Iteration, Sub);
 	if (bSoftBody) RunSoftVolume(Sub);
 }
@@ -950,18 +946,18 @@ void FChiffonSolverRecorder::LogFrame() const
 	if (const int32 LogRequest = CVarLogDispatches.GetValueOnRenderThread(); LogRequest != State.DispatchLogRequest)
 	{
 		State.DispatchLogRequest = LogRequest;
-		UE_LOG(LogChiffonSolver, Display, TEXT("Solver dispatches %s fuse=%d contacts=%d colored=%d shape=%d strain=%d triangles=%d cloth=%d ticks=%u substeps=%d iterations=%d dispatches=%u particles=%u constraints=%u hashShift=%u hashFaces=%u/%d hashNodes=%u"),
-			*Data->Name, FuseMask, bFuseContacts, bColored, ShapeIterations > 0, bStrainEnabled, bTriangles, bClothContacts, Ticks, MaxSubsteps, NumIterations, DispatchCount, ParticleCount, ConstraintCount, Common.HashSlotShift, Common.HashSlotCapacity, Data->Faces.Num(), Common.HashMask + 1);
+		UE_LOG(LogChiffonSolver, Display, TEXT("Solver dispatches %s fuse=%d contacts=%d colored=%d shape=%d strain=%d triangles=%d cloth=%d ticks=%u substeps=%d iterations=%d dispatches=%u particles=%u constraints=%u hashShift=%u hashFaces=%u/%d hashNodes=%u split=%d skinHashFaces=%d cache=%d"),
+			*Data->Name, FuseMask, bFuseContacts, bColored, ShapeIterations > 0, bStrainEnabled, bTriangles, bClothContacts, Ticks, MaxSubsteps, NumIterations, DispatchCount, ParticleCount, ConstraintCount, Common.HashSlotShift, Common.HashSlotCapacity, Data->Faces.Num(), Common.HashMask + 1, bSplitHash, SkinHash.Faces.Y, bCandidateCache);
 	}
 	if (bRecordCollisionWork)
 	{
 		State.CollisionWorkStatsRequest = WorkStatsRequest;
 		const auto& Work = State.CollisionWork;
-		UE_LOG(LogChiffonSolver, Display, TEXT("Collision work %s compact=%d triangles=%d cloth=%d edges=%d ticks=%u substeps=%d dispatches=%u threads=%llu hashFaces=%d/%d movingFaces=%d/%d particles=%d/%u rebuilds=%u"),
+		UE_LOG(LogChiffonSolver, Display, TEXT("Collision work %s compact=%d triangles=%d cloth=%d edges=%d ticks=%u substeps=%d dispatches=%u threads=%llu hashFaces=%d/%d movingFaces=%d/%d particles=%d/%u rebuilds=%u split=%d skinHashFaces=%d cache=%d"),
 			*Data->Name, bCompactCollision, bTriangles, bClothContacts, bClothEdges, Ticks, MaxSubsteps, ContactDispatches, ContactThreads,
-			bCompactCollision ? Work.HashFaces.Y : Data->Faces.Num(), Data->Faces.Num(),
-			bCompactCollision ? Work.MovingFaces.Y : Data->Faces.Num(), Data->Faces.Num(),
-			bCompactCollision ? Work.Particles.Y : int32(ParticleCount), ParticleCount, Work.Rebuilds);
+			(bCompactCollision || bSplitHash) ? Work.HashFaces.Y : Data->Faces.Num(), Data->Faces.Num(),
+			(bCompactCollision || bSplitHash) ? Work.MovingFaces.Y : Data->Faces.Num(), Data->Faces.Num(),
+			bCompactCollision ? Work.Particles.Y : int32(ParticleCount), ParticleCount, Work.Rebuilds, bSplitHash, SkinHash.Faces.Y, bCandidateCache);
 	}
 }
 
@@ -1029,6 +1025,13 @@ bool FChiffonSolverRecorder::Record(FRDGBufferRef SkinPositions, FRDGBufferRef O
 	// The shader-parameter macro supplies an empty constructor. Inactive features
 	// still contribute neutral scalar values, e.g. the contact hash padding.
 	FMemory::Memzero(&Common, sizeof(Common));
+#if !UE_BUILD_SHIPPING
+	ChiffonDiagnostics::ConsumePassProfile(State);
+	// Timestamp markers are on the graphics pipe, so time only synchronous RDG dispatches.
+	const bool bProfile = Ticks > 0 && WarmupTicks == 0 && State.PassProfileQueries.IsEmpty() &&
+		NeedsChiffonPassProfile(State) && !ChiffonQueue::Recording();
+	if (bProfile) PassFlags = ERDGPassFlags::Compute;
+#endif
 	BindSoftBody(BoneRows);
 	BindFrame(SkinPositions, OutputPositions, OutputTangents, DisplaySkin, bReset);
 	// Every pass that reads a skin target sees the swing state; without a swing it reads nothing from it (HasSoftLump 0).
@@ -1040,9 +1043,12 @@ bool FChiffonSolverRecorder::Record(FRDGBufferRef SkinPositions, FRDGBufferRef O
 	WorkStatsRequest = CVarCollisionWorkStats.GetValueOnRenderThread();
 	bRecordCollisionWork = WorkStatsRequest > 0 && WorkStatsRequest != State.CollisionWorkStatsRequest && Ticks > 0;
 #if !UE_BUILD_SHIPPING
-	ChiffonDiagnostics::ConsumeEdgeProfile(State);
-	bProfileEdges = bEdgeManifold && Ticks > 0 && WarmupTicks == 0 &&
-		ChiffonDiagnostics::BeginEdgeProfile(State, Ticks, Ticks * MaxSubsteps, NumIterations * MeshSweeps, Common.EdgeLeafBase);
+	if (bProfile)
+	{
+		ChiffonDiagnostics::BeginPassProfile(State, Data->Name, Ticks, bEdgeManifold);
+		bProfileEdges = State.bTimingEdges;
+		bProfileCollision = State.bTimingCollision;
+	}
 #endif
 	ChooseSolver();
 	StartFrame();
@@ -1056,6 +1062,13 @@ bool FChiffonSolverRecorder::Record(FRDGBufferRef SkinPositions, FRDGBufferRef O
 	for (uint32 Tick = 0; Tick < Ticks; ++Tick) RunTick(Tick);
 	RunWarmup();
 	FinishFrame(SkinPositions, OutputPositions, OutputTangents);
+#if !UE_BUILD_SHIPPING
+	if (bProfileCollision && State.PassProfileQueries.IsEmpty())
+	{
+		UE_LOG(LogChiffonSolver, Display, TEXT("Collision GPU profile %s request=%d: no separate collision passes"), *Data->Name, State.CollisionProfileRequest);
+		State.PassProfilePool.SafeRelease();
+	}
+#endif
 	// A requested reset also restarts the motion vectors, like a teleport.
 	return bTeleport || bRequestedReset;
 }

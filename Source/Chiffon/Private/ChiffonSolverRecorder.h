@@ -36,6 +36,14 @@ private:
 	void Pass(int32 Type, uint32 Count, uint32 Start = 0);
 	void StartFrame();
 	void TransferLODHistory();
+	struct FTriangleHash
+	{
+		FIntPoint Faces = FIntPoint::ZeroValue;
+		FRDGBufferUAVRef Heads = nullptr, Links = nullptr, Cells = nullptr;
+		uint32 Mask = 0, Capacity = 0;
+	};
+	void BindHash(const FTriangleHash& Hash);
+	void BuildHash(const FTriangleHash& Hash);
 	void BuildClothContacts();
 	void SolveClothContacts();
 	void ApplyInertia(float FrameFraction);
@@ -72,7 +80,7 @@ private:
 	FVector3f FrameShift = FVector3f::ZeroVector;
 	// This frame's turn of the component as a rotation vector in component space (new = Turn applied to old),
 	// and whether any group takes part of it (Rotation Inertia).
-	FVector3f FrameTurn = FVector3f::ZeroVector;
+	ChiffonSolverMath::FComponentTurn FrameTurn;
 	float FrameDelta = 0.f;
 	bool bTurn = false, bBackstop = false, bRunSolver = false;
 	bool bTeleport = false, bEnabled = true, bRequestedReset = false;
@@ -98,10 +106,12 @@ private:
 	bool bCollisionEnabled = true, bTriangles = false, bMovingSurfaces = false, bSkinnedContacts = false;
 	bool bClothContacts = false, bStableContacts = false, bClothEdges = false, bEdgeManifold = false;
 	bool bCandidateCache = false, bCompactCollision = false, bGroupBounds = false, bInitFrameSkin = false;
+	FTriangleHash SurfaceHash, SkinHash;
+	bool bSplitHash = false;
 	int32 MeshSweeps = 0;
 	uint32 BodyVertexCount = 0, SurfaceVertexCount = 0;
 	int32 WorkStatsRequest = 0;
-	bool bRecordCollisionWork = false, bProfileEdges = false;
+	bool bRecordCollisionWork = false, bProfileEdges = false, bProfileCollision = false;
 	uint32 ContactDispatches = 0;
 	uint64 ContactThreads = 0;
 
