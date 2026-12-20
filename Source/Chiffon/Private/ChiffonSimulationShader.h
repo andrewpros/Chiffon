@@ -64,6 +64,7 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, GroupBoundsIn)
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, GroupBoundsOut)
 		SHADER_PARAMETER(uint32, SoftBoneCount)
+		SHADER_PARAMETER(uint32, SoftColorEnd)
 		SHADER_PARAMETER(uint32, LocalVolumeIteration)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint2>, SoftBoneRanges)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SoftBoneWeights)
@@ -126,9 +127,10 @@ public:
 		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<uint>, ContactTotals)
 		SHADER_PARAMETER(uint32, HashMask)
 		SHADER_PARAMETER(float, MaxThickness)
-		SHADER_PARAMETER(float, HashPad)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float>, HashPadding)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, CollisionRules)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, Faces)
+		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint4>, ParticleFaces)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, FaceEdges)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float2>, UV)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<int2>, Corners)
@@ -192,8 +194,8 @@ public:
 		const FPermutationDomain Permutation(Parameters.PermutationId);
 		const int32 Pass = Permutation.Get<FPass>();
 		return SupportsChiffonShaders(Parameters.Platform) &&
-			(!Permutation.Get<FCompactCollision>() || Pass == ChiffonPass::Hash || Pass == ChiffonPass::TriangleContact || Pass == ChiffonPass::RefreshFaces) &&
-			(!Permutation.Get<FCandidateCache>() || Pass == ChiffonPass::TriangleContact || (Pass == ChiffonPass::ParticleFinish && Permutation.Get<FFuseContacts>())) &&
+			(!Permutation.Get<FCompactCollision>() || Pass == ChiffonPass::Hash || Pass == ChiffonPass::TriangleContact || Pass == ChiffonPass::SkinContact || Pass == ChiffonPass::RefreshFaces) &&
+			(!Permutation.Get<FCandidateCache>() || Pass == ChiffonPass::TriangleContact || Pass == ChiffonPass::SkinContact || (Pass == ChiffonPass::ParticleFinish && Permutation.Get<FFuseContacts>())) &&
 			(!Permutation.Get<FFuseContacts>() || Pass == ChiffonPass::ParticleFinish) &&
 			(!Permutation.Get<FEarlyStiffness>() || Pass == ChiffonPass::Jacobi || Pass == ChiffonPass::Colored);
 	}

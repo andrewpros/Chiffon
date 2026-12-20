@@ -418,7 +418,7 @@ void TrackVertices(FRDGBuilder& GraphBuilder, FChiffonSimulationState& State, co
 bool IsCollisionPass(int32 Type)
 {
 	using namespace ChiffonPass;
-	return Type == Hash || Type == GroupBounds || Type == RefreshFaces || Type == TriangleContact ||
+	return Type == Hash || Type == GroupBounds || Type == RefreshFaces || Type == TriangleContact || Type == SkinContact ||
 		Type == CapsulePushOut || (Type >= ContactBuild && Type <= EdgeBoundsRefit);
 }
 

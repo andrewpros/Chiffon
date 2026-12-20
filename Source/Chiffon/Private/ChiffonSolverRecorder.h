@@ -105,6 +105,7 @@ private:
 	// Collision.
 	bool bCollisionEnabled = true, bTriangles = false, bMovingSurfaces = false, bSkinnedContacts = false;
 	bool bClothContacts = false, bStableContacts = false, bClothEdges = false, bEdgeManifold = false;
+	FIntPoint ClothQueries = FIntPoint::ZeroValue;
 	bool bCandidateCache = false, bCompactCollision = false, bGroupBounds = false, bInitFrameSkin = false;
 	FTriangleHash SurfaceHash, SkinHash;
 	bool bSplitHash = false;

@@ -79,13 +79,14 @@ float CandidateMargin;
 RWStructuredBuffer<float4> CandidateQueries;
 RWStructuredBuffer<uint> ContactTotals;
 float MaxThickness;
-float HashPad;
+StructuredBuffer<float> HashPadding;
 #include "/Plugin/Chiffon/Private/ChiffonGroups.ush"
 StructuredBuffer<uint> EdgeQueryFlags;
 // Edge contacts of group G: 1 every edge queries, 2 only border and fold edges (Flagged).
 bool EdgeQueries(uint G, bool Flagged) { return GroupData[G].EdgeContacts==1 || (GroupData[G].EdgeContacts==2 && Flagged); }
 StructuredBuffer<uint> CollisionRules;
 StructuredBuffer<uint4> Faces;
+StructuredBuffer<uint4> ParticleFaces;
 StructuredBuffer<uint> FaceEdges;
 StructuredBuffer<float2> UV;
 StructuredBuffer<int2> Corners;
@@ -94,8 +95,7 @@ RWStructuredBuffer<uint> Heads;
 RWStructuredBuffer<uint> Links;
 RWStructuredBuffer<float4> FacePositions;
 RWStructuredBuffer<float4> FacePrevious;
-// Hash nodes per face = 1 << HashSlotShift. 3: up to 2x2x2 cells (edge queries rely on this layout). 5: cells
-// at least half the padded face box, up to 3x3x3 cells, so each query cell holds fewer faces.
+// 3: fixed 2x2x2 layout for edges. 5/6: compact up to 3x3x3 or 4x4x4 cells per face.
 uint HashSlotShift;
 // Fine grid only: faces take compact slots (counter in Heads[HashMask+2], cleared to ~0), so the node buffers hold
 // HashSlotCapacity inserted faces instead of every face. HashCells.w = Level | Face << 5 there; 3: w = Level.
@@ -528,7 +528,7 @@ groupshared uint3 SharedBoundsHi[CHIFFON_THREAD_GROUP_SIZE];
 void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupIndex)
 {
 	uint I = ThreadId.x + ThreadId.y * DispatchStride;
-#if CJ_PASS == CJ_PASS_Hash || CJ_PASS == CJ_PASS_TriangleContact || CJ_PASS == CJ_PASS_RefreshFaces
+#if CJ_PASS == CJ_PASS_Hash || CJ_PASS == CJ_PASS_TriangleContact || CJ_PASS == CJ_PASS_SkinContact || CJ_PASS == CJ_PASS_RefreshFaces
 	if (I >= RangeCount) return;
 	#if CJ_COMPACT_COLLISION
 	I = CollisionWork[RangeStart + I];
@@ -641,7 +641,13 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	SoftInterior[P].xyz = RotateByVector(SoftInterior[P].xyz, Turn) - Shift;
 	SoftPrevious[P].xyz = RotateByVector(SoftPrevious[P].xyz, Turn) - Shift;
 #elif CJ_PASS == CJ_PASS_SoftElastic
-	if (I < RangeCount) SolveSoftPrism(RangeStart + I);
+	// RangeStart is the first color. A multi-group dispatch always runs a single color.
+	for (uint Color = RangeStart; Color < SoftColorEnd; ++Color)
+	{
+		if (Color != RangeStart) AllMemoryBarrierWithGroupSync();
+		uint Base = SoftPrismTets[Color] + 16 * I;
+		if (Base < SoftPrismTets[Color + 1]) SolveSoftPrism(Base, GroupIndex);
+	}
 #elif CJ_PASS == CJ_PASS_SoftViscosity
 	if (I < RangeCount) ComputeSoftViscosity(I);
 #elif CJ_PASS == CJ_PASS_SoftViscosityApply
@@ -979,7 +985,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 	RebuildTangents(I);
 #elif CJ_PASS == CJ_PASS_Hash
 	HashTriangle(I);
-#elif CJ_PASS == CJ_PASS_TriangleContact
+#elif CJ_PASS == CJ_PASS_TriangleContact || CJ_PASS == CJ_PASS_SkinContact
 	if(I>=NumParticles || !Active(I) || InvMass(I)==0) return;
 	Positions[I]=float4(TriangleContactPosition(I,Positions[I].xyz),1);
 #elif CJ_PASS == CJ_PASS_LODTransfer
@@ -1080,7 +1086,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 			if (any(HashCells[Current]!=int4(Cell,L))) continue;
 			uint Face=Current/8;
 			uint Owned = FaceEdges[Face];
-			uint4 F = Faces[Face];
+			uint4 F = ParticleFaces[Face];
 			if (Owned == 0 || !ClothFace(F) || !CollisionRules[G*(GroupCount+2)+F.w]) continue;
 			// Most triangles of the cell are not near this edge.
 			float3 Points[3] = { FacePositions[3*Face].xyz, FacePositions[3*Face+1].xyz, FacePositions[3*Face+2].xyz };
@@ -1100,7 +1106,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 				float3 N = normalize(cross(D1, D2));
 				float H = dot(N, R + D1 * S - D2 * T);
 				if (abs(H) >= Radius) continue;
-				uint PK = uint(Mapping[Corner[K]]), PL = uint(Mapping[Corner[K1]]);
+				uint PK = Corner[K], PL = Corner[K1];
 				if (PK == PA || PK == PB || PL == PA || PL == PB) continue;
 				if (F.w == G + 1)
 				{
@@ -1153,7 +1159,7 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 #elif CJ_PASS == CJ_PASS_EdgeContactSolve
 	SolveEdgeContact(I);
 #elif CJ_PASS == CJ_PASS_ContactBuild
-	BuildClothContacts(I);
+	BuildClothContacts(I / CHIFFON_THREAD_GROUP_SIZE, GroupIndex);
 #elif CJ_PASS == CJ_PASS_ContactSolve
 	SolveClothContact(I);
 #elif CJ_PASS == CJ_PASS_ContactClamp

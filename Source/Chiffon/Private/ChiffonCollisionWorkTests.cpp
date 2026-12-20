@@ -215,8 +215,9 @@ FCollisionRun RunCollisionSheets(TSharedPtr<const FCollisionTestMesh, ESPMode::T
 				Frame.Transform.SetLocation(FVector(21.f * FMath::Sin(Tick / 60.f * UE_TWO_PI / 1.2f),0,0));
 			}
 			TArray<FVector4f> Skin;
-			for (uint32 P = 0; P < Count; ++P)
+			for (uint32 V = 0; V < Count; ++V)
 			{
+				const uint32 P = Data->RenderToParticle[V];
 				FVector3f X = Data->RestPositions[P];
 				if (EdgeFixture==3 && P>=2) X.Z+=Tick*6.f;
 				if (EdgeFixture==4 && P<2) X.Z=0.25f;
@@ -332,22 +333,52 @@ bool FChiffonCollisionWorkTest::RunTest(const FString& Parameters)
 		Mixed.CollisionRules = { 0,0,2,0, 1,0,0,0 };
 		TestTrue(TEXT("Directed soft contacts count as cloth"), Mixed.TriangleTargets(0) == FChiffonFrame::ClothTarget);
 		TestTrue(TEXT("Same mesh skin column is enough"), Mixed.TriangleTargets(1) == FChiffonFrame::SkinnedTarget);
+		Mixed.Groups[0].Thickness = 2.f;
+		TestEqual(TEXT("Directed rule uses receiver radius"), Mixed.SourceThickness(2), 2.f);
+		TestEqual(TEXT("Unrelated thick group does not inflate skin"), Mixed.SourceThickness(0), .5f);
+		Mixed.CollisionRules[0] = 1;
+		TestEqual(TEXT("Skin covers all receivers"), Mixed.SourceThickness(0), 2.f);
 	}
 	TestTrue(TEXT("Initial work built"), UpdateChiffonCollisionWork(*Data, Frame, Work));
 	TestEqual(TEXT("Unrelated faces excluded, including pinned faces retained as targets"), Work.HashFaces.Y, Data->Faces.Num() / 2);
 	TestEqual(TEXT("Pinned receivers excluded"), Work.Particles.Y, 96);
+	TestTrue(TEXT("Cloth-only queries share the receiver list"), Work.ClothParticles == Work.Particles);
+	{
+		FChiffonFrame Mixed = Frame;
+		Mixed.Groups[1].SkinPositionRange = FVector2f(0.f, 0.f);
+		Mixed.CollisionRules = { 1,0,0,1, 0,2,0,0 };
+		FChiffonCollisionWork Queries;
+		UpdateChiffonCollisionWork(*Data, Mixed, Queries);
+		TestEqual(TEXT("Both groups can query triangles"), Queries.Particles.Y, 192);
+		TestEqual(TEXT("Only directed cloth receivers query XPBD contacts"), Queries.ClothParticles.Y, 96);
+		bool bOrdered = true;
+		for (int32 I = 0; I < Queries.ClothParticles.Y; ++I)
+		{
+			const uint32 P = Queries.Indices[Queries.ClothParticles.X + I];
+			bOrdered &= Data->Particles[P].Y == 1 && P == Queries.Indices[Queries.Particles.X + 96 + I];
+		}
+		TestTrue(TEXT("Compact queries keep original receiver IDs in order"), bOrdered);
+		Mixed.CollisionRules[5] = 0;
+		TestTrue(TEXT("Removing last cloth target rebuilds work"), UpdateChiffonCollisionWork(*Data, Mixed, Queries));
+		TestEqual(TEXT("Skin and body alone require no cloth slots"), Queries.ClothParticles.Y, 0);
+		Mixed.CollisionRules[1] = 1;
+		UpdateChiffonCollisionWork(*Data, Mixed, Queries);
+		TestEqual(TEXT("Skin receivers with self collision also query cloth"), Queries.ClothParticles.Y, 96);
+	}
 	TestFalse(TEXT("Stable settings reuse cache"), UpdateChiffonCollisionWork(*Data, Frame, Work));
 	Frame.Groups[0].Thickness = 1.f; Frame.Groups[0].ShapeStiffness = 0.6f; Frame.Groups[0].Constraints.W = 8;
 	TestFalse(TEXT("Continuous parameters reuse cache"), UpdateChiffonCollisionWork(*Data, Frame, Work));
 	Frame.Groups[0].SkinPositionRange = FVector2f(1.f, 1.f);
 	TestTrue(TEXT("Exact skinning invalidates receivers"), UpdateChiffonCollisionWork(*Data, Frame, Work));
 	TestEqual(TEXT("Kinematic receivers excluded"), Work.Particles.Y, 0);
+	TestEqual(TEXT("Kinematic groups allocate no cloth queries"), Work.ClothParticles.Y, 0);
 	const auto NoContact = RunCollisionSheets(Data, 8, 0, false, false, 32);
 	if (!TestTrue(TEXT("No-contact reference"), NoContact.bOK && NoContact.Positions.Num() == 32)) return false;
+	for (bool bStable : { false, true })
 	for (int32 Mode : { 1, 2 })
 	{
-		const auto Baseline = RunCollisionSheets(Data, 8, Mode, false, true, 32);
-		const auto Compact = RunCollisionSheets(Data, 8, Mode, true, true, 32);
+		const auto Baseline = RunCollisionSheets(Data, 8, Mode, false, true, 32, 0, 64, false, false, 1.f, 4, bStable);
+		const auto Compact = RunCollisionSheets(Data, 8, Mode, true, true, 32, 0, 64, false, false, 1.f, 4, bStable);
 		if (!TestTrue(TEXT("GPU readbacks and timers"), Baseline.bOK && Compact.bOK && Baseline.Positions.Num() == 32 && Compact.Positions.Num() == 32)) return false;
 		float Error = 0, ContactEffect = 0;
 		for (int32 T = 0; T < 32; ++T) for (int32 P = 0; P < Data->Particles.Num(); ++P)
@@ -357,7 +388,7 @@ bool FChiffonCollisionWorkTest::RunTest(const FString& Parameters)
 			Error = FMath::Max(Error, FVector3f::Distance(A, B));
 			if (T < 8) ContactEffect = FMath::Max(ContactEffect, FVector3f::Distance(B, FVector3f(NoContact.Positions[T][P])));
 		}
-		AddInfo(FString::Printf(TEXT("Collision work mode=%d maxPositionDifferenceCm=%.8f cacheRebuilds=%u"), Mode, Error, Compact.Work.Rebuilds));
+		AddInfo(FString::Printf(TEXT("Collision work mode=%d stable=%d maxPositionDifferenceCm=%.8f cacheRebuilds=%u"), Mode, bStable, Error, Compact.Work.Rebuilds));
 		TestTrue(TEXT("Compaction preserves contacts and dynamic settings within 0.01 cm"), Error < 0.01f);
 		TestTrue(TEXT("Fixture actually exercises contact"), ContactEffect > 0.01f);
 		TestTrue(TEXT("Live changes rebuilt dispatch lists"), Compact.Work.Rebuilds > 1);
@@ -442,7 +473,19 @@ bool FChiffonSplitHashTest::RunTest(const FString& Parameters)
 	// every vertex, so even two reference runs can pick different reduction orders.
 	for (int32 P = Side * Side; P < 2 * Side * Side; ++P)
 		Data->RestPositions[P] += FVector3f(0.41f, 0.28f, 0.f);
+	// Exercise non-identity face indices on both the edge and vertex paths.
 	const uint32 Base = Data->RenderToParticle.Num();
+	for (uint32 V = 0; V < Base; ++V)
+	{
+		Data->RenderToParticle[V] = V ^ 1u;
+		Data->Particles[V].X = V ^ 1u;
+	}
+	for (auto& F : Data->Faces)
+	{
+		F.X ^= 1u;
+		F.Y ^= 1u;
+		F.Z ^= 1u;
+	}
 	for (int32 Y = 0; Y < Side; ++Y) for (int32 X = 0; X < Side; ++X)
 	{
 		Data->RenderToParticle.Add(INDEX_NONE);
@@ -491,7 +534,7 @@ bool FChiffonSplitHashTest::RunTest(const FString& Parameters)
 				Hash += Ms[ChiffonPass::Hash];
 				Build += Ms[ChiffonPass::ContactBuild];
 				Solve += Ms[ChiffonPass::ContactSolve] + Ms[ChiffonPass::ContactApply];
-				Skin += Ms[ChiffonPass::TriangleContact];
+				Skin += Ms[ChiffonPass::TriangleContact] + Ms[ChiffonPass::SkinContact];
 				for (int32 P = 0; P < Data->Particles.Num(); ++P)
 				{
 					const FVector3f Delta(Other.Positions[T][P] - Reference.Positions[T][P]);

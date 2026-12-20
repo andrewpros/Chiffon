@@ -538,18 +538,19 @@ void FChiffonSolverRecorder::ChooseSolver()
 
 void FChiffonSolverRecorder::Pass(int32 Type, uint32 Count, uint32 Start)
 {
-	const bool bContactPass = Type == ChiffonPass::Hash || Type == ChiffonPass::TriangleContact || Type == ChiffonPass::RefreshFaces;
+	const bool bTriangleQuery = Type == ChiffonPass::TriangleContact || Type == ChiffonPass::SkinContact;
+	const bool bContactPass = Type == ChiffonPass::Hash || bTriangleQuery || Type == ChiffonPass::RefreshFaces;
 	if (bCompactCollision && bContactPass && Type != ChiffonPass::Hash)
 	{
 		const auto& Work = State.CollisionWork;
-		const FIntPoint Range = Type == ChiffonPass::TriangleContact ? Work.Particles : Work.MovingFaces;
+		const FIntPoint Range = bTriangleQuery ? Work.Particles : Work.MovingFaces;
 		Start = Range.X; Count = Range.Y;
 	}
 	if (!Count) return;
 	++DispatchCount;
 	FChiffonSimulationCS::FPermutationDomain Permutation; Permutation.Set<FChiffonSimulationCS::FPass>(Type);
 	Permutation.Set<FChiffonSimulationCS::FCompactCollision>((bCompactCollision && bContactPass) || (bSplitHash && Type == ChiffonPass::Hash));
-	Permutation.Set<FChiffonSimulationCS::FCandidateCache>(bCandidateCache && (Type == ChiffonPass::TriangleContact ||
+	Permutation.Set<FChiffonSimulationCS::FCandidateCache>(bCandidateCache && (bTriangleQuery ||
 		(Type == ChiffonPass::ParticleFinish && (Common.FuseFlags & 4) != 0)));
 	Permutation.Set<FChiffonSimulationCS::FFuseContacts>(Type == ChiffonPass::ParticleFinish && (Common.FuseFlags & 4) != 0);
 	Permutation.Set<FChiffonSimulationCS::FEarlyStiffness>(bEarlyStiffness && (Type == ChiffonPass::Jacobi || Type == ChiffonPass::Colored));
@@ -558,9 +559,9 @@ void FChiffonSolverRecorder::Pass(int32 Type, uint32 Count, uint32 Start)
 		++ContactDispatches;
 		ContactThreads += uint64(FMath::DivideAndRoundUp(Count, ThreadGroupSize)) * ThreadGroupSize;
 	}
-	const uint32 Groups=FMath::DivideAndRoundUp(Count,ThreadGroupSize);
-	// The narrow phase uses one workgroup per source edge; tile large meshes.
-	const uint32 Columns=Type==ChiffonPass::EdgeNarrowPhase ? FMath::Min(Groups,128u) : Groups;
+	const bool bContactBuild = Type == ChiffonPass::ContactBuild;
+	const uint32 Groups = bContactBuild ? Count : FMath::DivideAndRoundUp(Count, ThreadGroupSize);
+	const uint32 Columns = bContactBuild || Type == ChiffonPass::EdgeNarrowPhase ? FMath::Min(Groups,128u) : Groups;
 	const FIntVector DispatchSize(Columns,FMath::DivideAndRoundUp(Groups,Columns),1);
 	const bool bShapeCorrections = Type == ChiffonPass::ShapeDistance || Type == ChiffonPass::ShapeGather;
 #if PLATFORM_WINDOWS
@@ -605,7 +606,7 @@ void FChiffonSolverRecorder::Pass(int32 Type, uint32 Count, uint32 Start)
 		State.PassProfileQueries.Add(State.PassProfilePool->AllocateQuery());
 		int32 TimingType = Type;
 		if (Type == ChiffonPass::Hash && bSplitHash && Common.Heads == SkinHash.Heads) TimingType = ChiffonDiagnostics::SkinHashTiming;
-		if (Type == ChiffonPass::TriangleContact && Common.ContactIteration > 0) TimingType = ChiffonDiagnostics::SkinRepeatTiming;
+		if (bTriangleQuery) TimingType = Common.ContactIteration > 0 ? ChiffonDiagnostics::SkinRepeatTiming : ChiffonPass::TriangleContact;
 		State.PassProfileTypes.Add(TimingType);
 		FRHIRenderQuery* Begin = State.PassProfileQueries[Base].GetQuery();
 		PassProfileEnd = State.PassProfileQueries[Base + 1].GetQuery();
@@ -836,10 +837,21 @@ void FChiffonSolverRecorder::RunIteration(int32 Iteration, int32 Sub)
 	}
 	else if (bSoftBody)
 	{
-		for (int32 Color = 0; Color + 1 < Data->SoftPrismColorOffsets.Num(); ++Color)
+		const auto& Offsets = Data->SoftPrismColorOffsets;
+		for (int32 Color = 0; Color + 1 < Offsets.Num();)
 		{
-			const int32 Start = Data->SoftPrismColorOffsets[Color];
-			Pass(ChiffonPass::SoftElastic, Data->SoftPrismColorOffsets[Color + 1] - Start, Start);
+			// A group barrier can replace a dispatch boundary only if every
+			// prism of every color in the batch fits in the same workgroup.
+			const int32 First = Color;
+			const uint32 Width = Offsets[Color + 1] - Offsets[Color];
+			++Color;
+			if (Width <= ThreadGroupSize)
+			{
+				while (Color + 1 < Offsets.Num() && uint32(Offsets[Color + 1] - Offsets[Color]) <= ThreadGroupSize)
+					++Color;
+			}
+			Common.SoftColorEnd = Color;
+			Pass(ChiffonPass::SoftElastic, Width, First);
 		}
 	}
 	if (bColored)
@@ -953,11 +965,12 @@ void FChiffonSolverRecorder::LogFrame() const
 	{
 		State.CollisionWorkStatsRequest = WorkStatsRequest;
 		const auto& Work = State.CollisionWork;
-		UE_LOG(LogChiffonSolver, Display, TEXT("Collision work %s compact=%d triangles=%d cloth=%d edges=%d ticks=%u substeps=%d dispatches=%u threads=%llu hashFaces=%d/%d movingFaces=%d/%d particles=%d/%u rebuilds=%u split=%d skinHashFaces=%d cache=%d"),
+		UE_LOG(LogChiffonSolver, Display, TEXT("Collision work %s compact=%d triangles=%d cloth=%d edges=%d ticks=%u substeps=%d dispatches=%u threads=%llu hashFaces=%d/%d movingFaces=%d/%d particles=%d/%u rebuilds=%u split=%d skinHashFaces=%d cache=%d clothQueries=%d/%u"),
 			*Data->Name, bCompactCollision, bTriangles, bClothContacts, bClothEdges, Ticks, MaxSubsteps, ContactDispatches, ContactThreads,
 			(bCompactCollision || bSplitHash) ? Work.HashFaces.Y : Data->Faces.Num(), Data->Faces.Num(),
 			(bCompactCollision || bSplitHash) ? Work.MovingFaces.Y : Data->Faces.Num(), Data->Faces.Num(),
-			bCompactCollision ? Work.Particles.Y : int32(ParticleCount), ParticleCount, Work.Rebuilds, bSplitHash, SkinHash.Faces.Y, bCandidateCache);
+			bCompactCollision ? Work.Particles.Y : int32(ParticleCount), ParticleCount, Work.Rebuilds, bSplitHash, SkinHash.Faces.Y, bCandidateCache,
+			ClothQueries.Y, ParticleCount);
 	}
 }
 
@@ -1053,9 +1066,6 @@ bool FChiffonSolverRecorder::Record(FRDGBufferRef SkinPositions, FRDGBufferRef O
 	ChooseSolver();
 	StartFrame();
 	if (OldPosition && bEnabled) TransferLODHistory();
-	// Mode 2 looks one more thickness around each triangle, to catch a particle that passed farther through it.
-	const float ClothReach = bClothContacts && ClothContactMode() >= 2 ? Common.MaxThickness : 0.0f;
-	Common.HashPad = Common.MaxThickness + ClothReach;
 #if WITH_EDITOR
 	PrepareGrab();
 #endif

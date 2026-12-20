@@ -16,6 +16,7 @@ RWStructuredBuffer<float4> SoftPrevious;
 RWStructuredBuffer<float4> SoftOffsets;
 RWStructuredBuffer<float2> SoftLambdas;
 uint SoftBoneCount;
+uint SoftColorEnd;
 uint LocalVolumeIteration;
 StructuredBuffer<uint2> SoftBoneRanges;
 StructuredBuffer<uint> SoftBoneWeights;
@@ -159,31 +160,10 @@ void IntegrateSoftBody(uint P)
 
 // Split Stable Neo-Hookean elasticity into a well-conditioned shape constraint (fixed bulk ratio 4/3,
 // zero energy and zero impulse at rest) and an independent signed hydrostatic constraint C_H = J - 1.
-void SolveSoftTet(uint Index)
+void SolveElasticity(uint Index, FSoftTet Tet, float2 Material, float Dt, float W[4], inout float3 X[4])
 {
-	FSoftTet Tet = SoftTets[Index];
-	uint Representative = Tet.Nodes.x % NumParticles;
-	if (!Active(Representative)) return;
-#if CJ_PASS == CJ_PASS_SoftJacobi
-	[unroll] for (uint Corner=0; Corner<4; ++Corner) SoftDeltas[4*Index+Corner] = 0;
-#endif
 	float3 D[4] = {-(Tet.Row0.xyz + Tet.Row1.xyz + Tet.Row2.xyz), Tet.Row0.xyz, Tet.Row1.xyz, Tet.Row2.xyz};
-	float3 X0[4], X[4];
-	float W[4];
-	[unroll] for (uint K=0; K<4; ++K)
-	{
-		uint Node = Tet.Nodes[K], P = Node % NumParticles;
-		uint Layer = Node / NumParticles;
-		if (Layer == 0) X[K] = Positions[P].xyz;
-		else if (Layer == 1) X[K] = SoftInterior[P].xyz;
-		else X[K] = Anchor(P) + BackingOffset(P);
-		X0[K] = X[K];
-		W[K] = 0;
-		if (Layer < 2) W[K] = max(SoftInvMass[Node], 0.0) * InvMass(P);
-	}
-	float2 Material = GroupData[Meta[Representative].y].SoftMaterial.xy;
 	float BulkRatio = Material.y / Material.x;
-	float Dt = FrameStep / GroupParams(Representative).w;
 	float Volume = Tet.Row0.w;
 	float2 Old = ContactIteration == 0 ? 0 : SoftLambdas[Index];
 	float2 NextLambda = Old;
@@ -251,28 +231,87 @@ void SolveSoftTet(uint Index)
 	else NextLambda.y = 0;
 
 	SoftLambdas[Index] = NextLambda;
-	[unroll] for (uint J=0; J<4; ++J)
-	{
-		if (W[J] <= 0) continue;
-		uint Node = Tet.Nodes[J];
-#if CJ_PASS == CJ_PASS_SoftJacobi
-		SoftDeltas[4*Index+J] = float4(X[J] - X0[J], 0);
-#else
-		float4 Updated = float4(X[J], 1);
-		if (Node < NumParticles) Positions[Node] = Updated;
-		else SoftInterior[Node-NumParticles] = Updated;
-#endif
-	}
 }
 
-void SolveSoftPrism(uint PrismIndex)
+#if CJ_PASS == CJ_PASS_SoftJacobi
+void SolveSoftTet(uint Index)
 {
-	[unroll] for (uint Sub = 0; Sub < 6; ++Sub)
+	FSoftTet Tet = SoftTets[Index];
+	uint Representative = Tet.Nodes.x % NumParticles;
+	if (!Active(Representative)) return;
+	float3 X0[4], X[4];
+	float W[4];
+	[unroll] for (uint K=0; K<4; ++K)
 	{
-		uint TetIndex = SoftPrismTets[6 * PrismIndex + Sub];
-		if (TetIndex != 0xffffffffu) SolveSoftTet(TetIndex);
+		uint Node = Tet.Nodes[K], P = Node % NumParticles;
+		uint Layer = Node / NumParticles;
+		if (Layer == 0) X[K] = Positions[P].xyz;
+		else if (Layer == 1) X[K] = SoftInterior[P].xyz;
+		else X[K] = Anchor(P) + BackingOffset(P);
+		X0[K] = X[K];
+		W[K] = 0;
+		if (Layer < 2) W[K] = max(SoftInvMass[Node], 0.0) * InvMass(P);
+	}
+	SolveElasticity(Index, Tet, GroupData[Meta[Representative].y].SoftMaterial.xy,
+		FrameStep / GroupParams(Representative).w, W, X);
+	[unroll] for (uint J=0; J<4; ++J)
+		SoftDeltas[4*Index+J] = W[J] > 0 ? float4(X[J] - X0[J], 0) : 0;
+}
+#endif
+
+#if CJ_PASS == CJ_PASS_SoftElastic
+// Each lane owns its columns throughout the prism. The next tet sees the
+// updated nodes immediately, without round-tripping through the global UAVs.
+groupshared float4 PrismNodes[12][CHIFFON_THREAD_GROUP_SIZE];
+void SolveSoftPrism(uint Base, uint Lane)
+{
+	uint First = SoftPrismTets[Base];
+	if (!Active(First)) return;
+	float2 Material = GroupData[Meta[First].y].SoftMaterial.xy;
+	float Dt = FrameStep / GroupParams(First).w;
+	[unroll] for (uint C = 0; C < 4; ++C)
+	{
+		uint P = SoftPrismTets[Base+C];
+		if (P == 0xffffffffu) continue;
+		float M = InvMass(P);
+		PrismNodes[C][Lane] = float4(Positions[P].xyz, max(SoftInvMass[P], 0.0) * M);
+		PrismNodes[4+C][Lane] = float4(SoftInterior[P].xyz, max(SoftInvMass[P+NumParticles], 0.0) * M);
+		PrismNodes[8+C][Lane] = float4(Anchor(P) + BackingOffset(P), 0);
+	}
+	uint Dirty = 0;
+	[loop] for (uint Sub = 0; Sub < 6; ++Sub)
+	{
+		uint Pair = Base + 4 + 2*Sub;
+		uint Index = SoftPrismTets[Pair];
+		if (Index == 0xffffffffu) break;
+		uint Packed = SoftPrismTets[Pair+1];
+		float3 X[4];
+		float W[4];
+		[unroll] for (uint K = 0; K < 4; ++K)
+		{
+			float4 Node = PrismNodes[(Packed >> (4*K)) & 15][Lane];
+			X[K] = Node.xyz;
+			W[K] = Node.w;
+		}
+		SolveElasticity(Index, SoftTets[Index], Material, Dt, W, X);
+		[unroll] for (uint J = 0; J < 4; ++J)
+		{
+			uint Local = (Packed >> (4*J)) & 15;
+			if (W[J] > 0)
+			{
+				PrismNodes[Local][Lane] = float4(X[J], W[J]);
+				Dirty |= 1u << Local;
+			}
+		}
+	}
+	[unroll] for (uint Col = 0; Col < 4; ++Col)
+	{
+		uint P = SoftPrismTets[Base+Col];
+		if (Dirty & (1u << Col)) Positions[P] = float4(PrismNodes[Col][Lane].xyz, 1);
+		if (Dirty & (16u << Col)) SoftInterior[P] = float4(PrismNodes[4+Col][Lane].xyz, 1);
 	}
 }
+#endif
 
 void SoftBaseStep(uint Q, out float3 Delta0, out float3 Delta1)
 {

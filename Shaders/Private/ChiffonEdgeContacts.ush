@@ -131,9 +131,9 @@ void BuildEdgeContacts(uint I)
 				if (any(HashCells[Current]!=int4(Cell,Level))) continue;
 				int3 FaceLow=Cell-int3(Current&1,(Current>>1)&1,(Current>>2)&1);
 				if (any(Cell!=max(QueryLow,FaceLow))) continue; // One visit per face, even across multiple cells.
-				uint Face=Current/8; uint4 F=Faces[Face];
+				uint Face=Current/8; uint4 F=ParticleFaces[Face];
 				if (!ClothFace(F) || CollisionRules[G*(GroupCount+2)+F.w]==0) continue;
-				uint3 Corners=uint3(Mapping[F.x],Mapping[F.y],Mapping[F.z]);
+				uint3 Corners=F.xyz;
 				if (any(Corners==A) || any(Corners==B)) continue;
 				float3 CurrentPoints[3]={FacePositions[3*Face].xyz,FacePositions[3*Face+1].xyz,FacePositions[3*Face+2].xyz};
 				float3 OldPoints[3]={FacePrevious[3*Face].xyz,FacePrevious[3*Face+1].xyz,FacePrevious[3*Face+2].xyz};

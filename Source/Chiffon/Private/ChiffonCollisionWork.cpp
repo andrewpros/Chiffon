@@ -33,7 +33,7 @@ bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiff
 			if (Frame.CollisionRules[G * (Groups + 2) + S])
 			{
 				Needed[S] = 1;
-				Receivers[G] = 1;
+				Receivers[G] |= (S > 0 && S <= Groups) ? FChiffonFrame::ClothTarget : FChiffonFrame::SkinnedTarget;
 			}
 		}
 	}
@@ -62,5 +62,19 @@ bool UpdateChiffonCollisionWork(const FChiffonSimulationData& Data, const FChiff
 	for (int32 P = 0; P < Data.Particles.Num(); ++P)
 		if (CanMove(P) && Receivers[Data.Particles[P].Y]) Work.Indices.Add(P);
 	Work.Particles.Y = Work.Indices.Num() - Work.Particles.X;
+
+	// Preserve particle order and the original skin query list. Only mixed
+	// scenes with skin-only receivers need a second range of particle IDs.
+	Work.ClothParticles = Work.Particles;
+	if (Receivers.Contains(FChiffonFrame::SkinnedTarget))
+	{
+		Work.ClothParticles.X = Work.Indices.Num();
+		for (int32 Index = Work.Particles.X; Index < Work.ClothParticles.X; ++Index)
+		{
+			const uint32 P = Work.Indices[Index];
+			if (Receivers[Data.Particles[P].Y] & FChiffonFrame::ClothTarget) Work.Indices.Add(P);
+		}
+		Work.ClothParticles.Y = Work.Indices.Num() - Work.ClothParticles.X;
+	}
 	return true;
 }

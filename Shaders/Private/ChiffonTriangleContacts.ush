@@ -1,4 +1,4 @@
-#if CJ_PASS == CJ_PASS_TriangleContact || (CJ_PASS == CJ_PASS_ParticleFinish && CJ_FUSE_CONTACTS)
+#if CJ_PASS == CJ_PASS_SkinContact || CJ_PASS == CJ_PASS_TriangleContact || (CJ_PASS == CJ_PASS_ParticleFinish && CJ_FUSE_CONTACTS)
 // Particle against skinned triangles, and cloth triangles while chiffon.ClothContacts is 0 (cloth contacts
 // otherwise use the XPBD contact passes). Reads only this particle and the hashed faces.
 float3 TriangleContactPosition(uint I, float3 InputX)
@@ -7,11 +7,15 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 	// XPBD handles cloth separately. In simple mode this pass also owns cloth contacts.
 	// Preserve the final pin projection even when this receiver has no faces to query.
 	uint TargetsForGroup = GroupData[G].TriangleTargets;
+#if CJ_PASS == CJ_PASS_SkinContact
+	[branch] if ((TargetsForGroup & 1u) == 0)
+#else
 	[branch] if (TargetsForGroup == 0 || (StableContacts != 0 && (TargetsForGroup & 1u) == 0))
+#endif
 		return ProjectPin(I, InputX, Anchor(I));
 	float Radius=GroupData[G].Backstop.z, Best=0;
-	uint Source=0, BestFace=0;
-	float3 X=InputX, Correction=0;
+	uint BestFace=0;
+	float3 X=InputX, BestPoint=0;
 	uint Levels = ~Heads[HashMask+1];
 #if CJ_CANDIDATE_CACHE
 	// Keep a conservative neighborhood, not just currently touching faces.
@@ -47,6 +51,12 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 		if (SameCells && CachedCount > CandidateCapacity) InterlockedAdd(ContactTotals[StableContacts != 0 ? 17 : 10], 1);
 	}
 #endif
+#if CJ_PASS == CJ_PASS_SkinContact
+	// A split skin hash has only two possible source columns. Fetch their
+	// permissions once, then read the source tag with the triangle itself.
+	uint Row=G*(GroupCount+2);
+	bool AllowSkin=CollisionRules[Row]!=0, AllowBody=CollisionRules[Row+GroupCount+1]!=0;
+#endif
 	uint Node = 0xffffffffu;
 	while (true)
 	{
@@ -77,15 +87,23 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 			if (CountContacts) InterlockedAdd(ContactTotals[CacheBase+3], 1);
 #endif
 		}
+#if CJ_PASS == CJ_PASS_SkinContact
+		float4 TaggedA=FacePositions[3*Face];
+		if (!(TaggedA.w!=0 ? AllowBody : AllowSkin)) continue;
+		float3 A=TaggedA.xyz;
+#else
 		uint4 F = Faces[Face];
 		if (StableContacts != 0 && ClothFace(F)) continue;
 #if CJ_CANDIDATE_CACHE
 		if (!ReadCache)
 #endif
 		{
-			if (!CollisionRules[G*(GroupCount+2)+F.w] || (F.x<NumVertices && (Mapping[F.x]==int(I) || Mapping[F.y]==int(I) || Mapping[F.z]==int(I)))) continue;
+			if (!CollisionRules[G*(GroupCount+2)+F.w]) continue;
+			if (F.x<NumVertices && (Mapping[F.x]==int(I) || Mapping[F.y]==int(I) || Mapping[F.z]==int(I))) continue;
 		}
-		float3 A=FacePositions[3*Face].xyz,B=FacePositions[3*Face+1].xyz,C=FacePositions[3*Face+2].xyz;
+		float3 A=FacePositions[3*Face].xyz;
+#endif
+		float3 B=FacePositions[3*Face+1].xyz,C=FacePositions[3*Face+2].xyz;
 #if CJ_CANDIDATE_CACHE
 		// Reuse the exact bounds needed below instead of storing another two float4s per face.
 		if (WriteCache)
@@ -104,25 +122,48 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 		float3 Delta=X-Q;
 		float D=length(Delta);
 		if(D>=Radius || Radius-D<=Best) continue;
-		float3 Ref=ParticleSkin(I).xyz;
-		float3 RestOffset=F.x>=NumVertices ? Ref-ClosestTriangle(Ref,A,B,C) : Ref-ClosestTriangle(Ref,SkinPositions[F.x].xyz,SkinPositions[F.y].xyz,SkinPositions[F.z].xyz);
+#if CJ_PASS != CJ_PASS_SkinContact
 		if (F.w==G+1)
 		{
 			float3 Rest=RestPositions[I];
 			float3 Sep=Rest-ClosestTriangle(Rest,RestPositions[Mapping[F.x]],RestPositions[Mapping[F.y]],RestPositions[Mapping[F.z]]);
 			if(dot(Sep,Sep)<Radius*Radius) continue;
 		}
-		float3 Dir=D>1.e-6 ? Delta/D : RestOffset/max(length(RestOffset),1.e-6);
-		if(dot(Dir,RestOffset)<0) Dir=-Dir;
-		Source=F.x>=NumVertices ? 3 : (F.w==0 ? 0 : (F.w==G+1 ? 2 : 1));
-		Best=Radius-D; Correction=(Q+Dir*Radius)-X; BestFace=Face;
+#endif
+		Best=Radius-D; BestPoint=Q; BestFace=Face;
 	}
 #if CJ_CANDIDATE_CACHE
 	if (WriteCache) CandidateQueries[I] = float4(X, asfloat(min(Written, CandidateCapacity + 1)));
 #endif
-	if(CountContacts && Best>0) InterlockedAdd(ContactTotals[Source],1);
+	// Only the deepest eligible face contributes a correction. Keep strict
+	// comparisons above so ties retain the first encounter in hash order.
+	if (Best <= 0) return ProjectPin(I, X, Anchor(I));
+	uint4 Winner=Faces[BestFace];
+	float3 Ref=ParticleSkin(I).xyz;
+	bool External=Winner.x>=NumVertices;
+	float3 RA,RB,RC;
+	if (External)
+	{
+		RA=FacePositions[3*BestFace].xyz;
+		RB=FacePositions[3*BestFace+1].xyz;
+		RC=FacePositions[3*BestFace+2].xyz;
+	}
+	else
+	{
+		RA=SkinPositions[Winner.x].xyz;
+		RB=SkinPositions[Winner.y].xyz;
+		RC=SkinPositions[Winner.z].xyz;
+	}
+	float3 RestOffset=Ref-ClosestTriangle(Ref,RA,RB,RC);
+	float3 Offset=X-BestPoint;
+	float Distance=length(Offset);
+	float3 Dir=Distance>1.e-6 ? Offset/Distance : RestOffset/max(length(RestOffset),1.e-6);
+	if(dot(Dir,RestOffset)<0) Dir=-Dir;
+	uint Source=External ? 3 : (Winner.w==0 ? 0 : (Winner.w==G+1 ? 2 : 1));
+	float3 Correction=(BestPoint+Dir*Radius)-X;
+	if(CountContacts) InterlockedAdd(ContactTotals[Source],1);
 	float Mu=GroupFriction(G), Depth=length(Correction);
-	if (Best>0 && Mu>0 && Depth>1.e-6)
+	if (Mu>0 && Depth>1.e-6)
 	{
 		// Skinned faces stay put within a tick; cloth faces (without stable contacts) move with their particles.
 		float3 Carried=0;
@@ -133,7 +174,7 @@ float3 TriangleContactPosition(uint I, float3 InputX)
 }
 #endif
 
-#if CJ_PASS == CJ_PASS_Hash // Up to eight cells per triangle at its chosen grid level.
+#if CJ_PASS == CJ_PASS_Hash
 void HashTriangle(uint I)
 {
 	uint4 F=Faces[I];
@@ -142,6 +183,7 @@ void HashTriangle(uint I)
 	for(uint G=0; G<GroupCount; ++G) Needed |= CollisionRules[G*(GroupCount+2)+F.w]!=0;
 	if(!Needed) return;
 #endif
+	float HashPad=HashPadding[F.w];
 	float3 A=SimPosition(F.x), B=SimPosition(F.y), C=SimPosition(F.z);
 	float3 Lo=min(A,min(B,C))-HashPad, Hi=max(A,max(B,C))+HashPad;
 	if (StableContacts && ClothFace(F))
@@ -167,13 +209,19 @@ void HashTriangle(uint I)
 	int3 Low=int3(floor(Lo/CellSize)), High=int3(floor(Hi/CellSize));
 	if (HashSlotShift != 3)
 	{
-		// Same padded box, finer cells: the box still lists itself in every cell it touches.
-		Level=(uint)clamp(ceil(log2(max(1.,max(Extent.x,max(Extent.y,Extent.z))*0.5))),0.,15.);
+		// Start at the smallest power of two that could fit the box. For
+		// unaligned bounds, double it if the last cell would overflow.
+		int Width=HashSlotShift == 6 ? 4 : 3;
+		Level=(uint)clamp(ceil(log2(max(1.,max(Extent.x,max(Extent.y,Extent.z))/Width))),0.,30.);
 		CellSize=1.*(1u<<Level); Low=int3(floor(Lo/CellSize)); High=int3(floor(Hi/CellSize));
-		if (any(High-Low>2) && Level < 31) { ++Level; CellSize*=2; Low=int3(floor(Lo/CellSize)); High=int3(floor(Hi/CellSize)); }
+		if (any(High-Low>=Width))
+		{
+			++Level; CellSize*=2;
+			Low=int3(floor(Lo/CellSize)); High=int3(floor(Hi/CellSize));
+		}
 		InterlockedAnd(Heads[HashMask+1], ~(1u<<Level));
 	}
-	FacePositions[3*I]=float4(A,0); FacePositions[3*I+1]=float4(B,0); FacePositions[3*I+2]=float4(C,0);
+	FacePositions[3*I]=float4(A,F.w==GroupCount+1 ? 1. : 0.); FacePositions[3*I+1]=float4(B,0); FacePositions[3*I+2]=float4(C,0);
 	FacePrevious[3*I]=float4(SimPreviousPosition(F.x),0); FacePrevious[3*I+1]=float4(SimPreviousPosition(F.y),0); FacePrevious[3*I+2]=float4(SimPreviousPosition(F.z),0);
 	if (HashSlotShift != 3)
 	{
@@ -181,11 +229,15 @@ void HashTriangle(uint I)
 		InterlockedAdd(Heads[HashMask+2], 1u, Slot);
 		Slot += 1; // The counter starts at ~0 with the cleared heads.
 		if (Slot >= HashSlotCapacity) return; // Capacity counts every face that reaches this point.
-		for(uint K=0; K<27; ++K)
+		uint K=0;
+		for(int Z=Low.z; Z<=High.z; ++Z)
+		for(int Y=Low.y; Y<=High.y; ++Y)
+		for(int X=Low.x; X<=High.x; ++X)
 		{
-			int3 Cell=Low+int3(K%3,(K/3)%3,K/9);
-			if(any(Cell>High)) continue;
+			if (K >= (1u << HashSlotShift)) return;
+			int3 Cell=int3(X,Y,Z);
 			uint Node=(Slot<<HashSlotShift)+K, Prev;
+			++K;
 			InterlockedExchange(Heads[CellHash(Cell,Level)],Node,Prev);
 			Links[Node]=Prev;
 			HashCells[Node] = int4(Cell, asint(Level | (I << 5)));
@@ -207,10 +259,10 @@ void HashTriangle(uint I)
 #if CJ_PASS == CJ_PASS_RefreshFaces // Cloth triangles follow their particles between iterations. The hash cells of the substep stay; they are padded.
 void RefreshTriangle(uint I)
 {
-	uint4 F = Faces[I];
+	uint4 F = ParticleFaces[I];
 	if (!ClothFace(F)) return;
-	FacePositions[3*I] = float4(Positions[Mapping[F.x]].xyz, 0);
-	FacePositions[3*I+1] = float4(Positions[Mapping[F.y]].xyz, 0);
-	FacePositions[3*I+2] = float4(Positions[Mapping[F.z]].xyz, 0);
+	FacePositions[3*I] = float4(Positions[F.x].xyz, 0);
+	FacePositions[3*I+1] = float4(Positions[F.y].xyz, 0);
+	FacePositions[3*I+2] = float4(Positions[F.z].xyz, 0);
 }
 #endif

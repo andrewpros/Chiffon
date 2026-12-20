@@ -33,7 +33,7 @@ struct FChiffonStaticBuffers
 	TRefCountPtr<FRDGPooledBuffer> EdgeQueryFlags;
 	uint32 EdgeLeafCount = 0, EdgeLeafBase = 1;
 	TRefCountPtr<FRDGPooledBuffer> BodyRest, BodyRanges, BodyWeights, RestPositions;
-	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, FaceEdges, UV, Corners, CornerRanges;
+	TRefCountPtr<FRDGPooledBuffer> Meta, Mapping, Constraints, Ranges, Adjacency, Faces, ParticleFaces, FaceEdges, UV, Corners, CornerRanges;
 	TRefCountPtr<FRDGPooledBuffer> Followers;
 	TRefCountPtr<FRDGPooledBuffer> Members, MemberRanges, Tethers, NormalMapping, BindingParticles, BindingWeights, PinDistances;
 	TRefCountPtr<FRDGPooledBuffer> BindingOffsets, ParticleSkinVertices, ParticleSkinWeights;
@@ -103,7 +103,7 @@ struct FChiffonSimulationData : FChiffonCookTopology
 };
 
 /** Number of solver pass types (the CJ_PASS permutation range in ChiffonSimulation.cpp). */
-constexpr int32 ChiffonPassCount = 56;
+constexpr int32 ChiffonPassCount = 57;
 /** float4 per group in FChiffonSimulationState::SoftLumpState; keep in sync with SOFT_LUMP_STRIDE in ChiffonSoftBody.ush. */
 constexpr int32 ChiffonSoftLumpStride = 5;
 
@@ -213,6 +213,18 @@ struct FChiffonFrame
 	bool HasSoftLumps() const { return Groups.ContainsByPredicate([](const auto& G) { return G.SoftLump.X > 0.f; }); }
 	bool HasTipVariation() const { return Groups.ContainsByPredicate([](const auto& G) { return G.TipVariation.X > 0.f; }); }
 	bool HasEdgeContacts() const { return Groups.ContainsByPredicate([](const auto& G) { return G.EdgeContacts != 0; }); }
+	// Each column is a source of triangles. Include every receiver's radius,
+	// including directed rules, even when the source itself is pinned.
+	float SourceThickness(int32 Source) const
+	{
+		const int32 Stride = Groups.Num() + 2;
+		if (CollisionRules.Num() != Groups.Num() * Stride) return MaxThickness();
+		float Max = 0.001f;
+		for (int32 G = 0; G < Groups.Num(); ++G)
+			if (CollisionRules[G * Stride + Source] != 0)
+				Max = FMath::Max(Max, Groups[G].Thickness);
+		return Max;
+	}
 	float MaxThickness() const
 	{
 		float Max = 0.f;
@@ -361,6 +373,8 @@ struct FChiffonCollisionWork
 	// HashFaces is the concatenation of SkinnedFaces and MovingFaces, with no duplicate indices.
 	FIntPoint HashFaces = FIntPoint::ZeroValue, SkinnedFaces = FIntPoint::ZeroValue;
 	FIntPoint MovingFaces = FIntPoint::ZeroValue, Particles = FIntPoint::ZeroValue;
+	// Movable receivers with at least one cloth target. May alias Particles.
+	FIntPoint ClothParticles = FIntPoint::ZeroValue;
 	TRefCountPtr<FRDGPooledBuffer> Buffer;
 	uint32 Rebuilds = 0;
 	bool bValid = false;

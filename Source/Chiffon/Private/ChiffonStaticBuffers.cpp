@@ -104,6 +104,9 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 			Algo::CountIf(Data->Constraints, [](const auto& C) { return C.Rest.Y == 0; }));
 		Buffers->FaceEdges = Upload(FaceEdgeBits, TEXT("Chiffon.FaceEdges"));
 		Buffers->EdgeQueryFlags = Upload(EdgeQueryFlags, TEXT("Chiffon.EdgeQueryFlags"));
+		// Keep render indices for skin queries and use particle indices directly in
+		// the cloth contact passes. Both tables have the same face IDs and columns.
+		TArray<FChiffonUInt4> ParticleFaces = Data->Faces;
 		// Immutable edge ordering is shared by instances. Only the swept bounds are refitted on the GPU.
 		TArray<FChiffonUInt4> EdgeLeaves;
 		for (int32 Face=0; Face<Data->Faces.Num(); ++Face)
@@ -111,11 +114,17 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 			const auto& F=Data->Faces[Face];
 			if (F.W<1 || F.W>uint32(Data->NumGroups)) continue;
 			const int32 Corners[3]={Data->RenderToParticle[F.X],Data->RenderToParticle[F.Y],Data->RenderToParticle[F.Z]};
-			if (Corners[0]<0 || Corners[1]<0 || Corners[2]<0) continue;
+			if (Corners[0]<0 || Corners[1]<0 || Corners[2]<0)
+			{
+				ParticleFaces[Face] = FChiffonUInt4(0, 0, 0, 0); // Never interpret unmapped render indices as particles.
+				continue;
+			}
+			ParticleFaces[Face] = FChiffonUInt4(Corners[0], Corners[1], Corners[2], F.W);
 			// Bit 31 of the group: a border or fold edge.
 			for (uint32 K=0; K<3; ++K) if ((FaceEdgeBits[Face]&(1u<<K))!=0)
 				EdgeLeaves.Add({uint32(Corners[K]),uint32(Corners[(K+1)%3]),uint32(Corners[(K+2)%3]),(F.W-1)|((FaceEdgeBits[Face]&(8u<<K))!=0 ? 0x80000000u : 0u)});
 		}
+		Buffers->ParticleFaces = Upload(ParticleFaces, TEXT("Chiffon.ParticleFaces"));
 		FVector3f Low(FLT_MAX),High(-FLT_MAX);
 		for (const auto& E:EdgeLeaves)
 		{

@@ -119,12 +119,134 @@ bool IsContactNeighbor(uint I, FContactNeighbors N, uint PA, uint PB, uint PC)
 	[unroll] for (uint K = 0; K < CHIFFON_CONTACT_NEIGHBORS; ++K) Hit = Hit || N.Ids[K] == PA || N.Ids[K] == PB || N.Ids[K] == PC;
 	return Hit;
 }
-// Candidate faces of one particle. Called with a literal CCD, so the discrete and swept searches compile
-// separately: the discrete one skips the loads only a sweep needs.
-void CollectClothContacts(uint I, uint G, float Radius, bool CCD, float3 X, float3 X0, FContactNeighbors Neighbors,
+#if CJ_PASS == CJ_PASS_ContactBuild
+// One thread group owns the query. Test a tile of faces in parallel, then
+// reduce accepted contacts in the original hash order, including CCD ties.
+static const uint ContactMaskWords = (CHIFFON_THREAD_GROUP_SIZE + 31) / 32;
+groupshared uint HitMask[ContactMaskWords];
+groupshared uint HitFace[CHIFFON_THREAD_GROUP_SIZE];
+groupshared float4 HitNormal[CHIFFON_THREAD_GROUP_SIZE];
+groupshared float4 HitBaryScore[CHIFFON_THREAD_GROUP_SIZE];
+
+void TestClothFace(uint I, uint G, float Radius, bool CCD, float3 X, float3 X0, FContactNeighbors Neighbors, uint Face, uint Lane)
+{
+	uint4 F=ParticleFaces[Face];
+	if (!ClothFace(F) || CollisionRules[G*(GroupCount+2)+F.w]==0) return;
+	uint PA=F.x, PB=F.y, PC=F.z;
+	if (I==PA || I==PB || I==PC) return;
+	float3 A=FacePositions[3*Face].xyz, B=FacePositions[3*Face+1].xyz, C=FacePositions[3*Face+2].xyz;
+	float3 OldA=A, OldB=B, OldC=C;
+	float3 Lo=min(A,min(B,C)), Hi=max(A,max(B,C));
+	bool Near = all(X >= Lo-Radius) && all(X <= Hi+Radius);
+	bool MaySweep = false;
+	if (CCD)
+	{
+		OldA=FacePrevious[3*Face].xyz; OldB=FacePrevious[3*Face+1].xyz; OldC=FacePrevious[3*Face+2].xyz;
+		// In the particle's moving frame all three corners follow line segments.
+		// If their swept box misses the origin, no intermediate triangle can
+		// cross it. Include the sweep's 0.001 cm hit tolerance plus roundoff.
+		float3 OldLo = min(OldA,min(OldB,OldC)), OldHi = max(OldA,max(OldB,OldC));
+		float3 Margin = 0.0011 + 2.e-6 * max(abs(X0),abs(X));
+		MaySweep = all(min(Lo-X,OldLo-X0) <= Margin) && all(max(Hi-X,OldHi-X0) >= -Margin);
+	}
+	if (!Near && !MaySweep) return;
+	// Structural neighbors cannot produce a contact, including during a sweep.
+	if (IsContactNeighbor(I, Neighbors, PA, PB, PC)) return;
+	float3 RN=cross(B-A,C-A); float NL=length(RN);
+	if (NL<1.e-8) return;
+	float3 N=RN/NL;
+	float Signed=dot(X-A,N);
+	// Without a sweep the distance to the triangle is at least the distance to its plane, so a point
+	// beyond the margin from the plane is rejected before the closest-point search.
+	if (!MaySweep && abs(Signed)>Radius*1.0001) return;
+	float3 Q=ClosestTriangle(X,A,B,C), D=X-Q;
+	float Distance=length(D);
+	float TOI=0; float3 SweepBary=0,SweepNormal=0;
+	bool Swept=false;
+	if (MaySweep) Swept=SweepPointTriangle(X0,X,OldA,A,OldB,B,OldC,C,TOI,SweepBary,SweepNormal);
+	if (Distance>=Radius && !Swept) return;
+	float3 RA=RestPositions[PA], RB=RestPositions[PB], RC=RestPositions[PC];
+	float3 RestDelta=RestPositions[I]-ClosestTriangle(RestPositions[I],RA,RB,RC);
+	float RestDistance=length(RestDelta);
+	if (F.w==G+1 && RestDistance<1.e-4) return;
+	// Never demand a gap larger than the modeled separation of the same cloth.
+	float Gap=F.w==G+1 ? min(Radius,RestDistance*0.8) : Radius;
+	float Side=Signed>=0 ? 1 : -1;
+	bool OverFace=Distance<=abs(Signed)+1.e-4;
+	if (OverFace)
+	{
+		if (!CCD) { OldA=FacePrevious[3*Face].xyz; OldB=FacePrevious[3*Face+1].xyz; OldC=FacePrevious[3*Face+2].xyz; }
+		float3 OldN=cross(OldB-OldA,OldC-OldA);
+		float OldLength=length(OldN);
+		float OldSide=OldLength>1.e-8 ? dot(PreviousPositions[I].xyz-OldA,OldN)/OldLength : 0;
+		if (abs(OldSide)>1.e-4) Side=OldSide>0 ? 1 : -1;
+		float3 RestN=cross(RB-RA,RC-RA);
+		float RestSide=dot(RestDelta,RestN)/max(length(RestN),1.e-8);
+		if (RestDistance<4*Radius && abs(RestSide)>.5*RestDistance) Side=RestSide>0 ? 1 : -1;
+		N*=Side;
+	}
+	else N=Distance>1.e-6 ? D/Distance : N*Side;
+	float3 Bary=ContactBarycentric(Q,A,B,C);
+	if (Swept) { N=SweepNormal; Bary=SweepBary; Q=A*Bary.x+B*Bary.y+C*Bary.z; D=X-Q; }
+	float Depth=Gap-dot(D,N);
+	if (Depth<=0 && !Swept) return;
+	float Score=Swept ? -100000+TOI : -Depth;
+	if (Swept)
+	{
+		float3 Relative=(X-X0)-((A-OldA)*Bary.x+(B-OldB)*Bary.y+(C-OldC)*Bary.z);
+		float SafeTime=saturate(TOI-Gap/max(abs(dot(Relative,N)),1.e-6)-1.e-5);
+		uint4 P=uint4(I,PA,PB,PC);
+		[unroll] for (uint K=0; K<4; ++K) if ((K == 0 || ContactMovesTarget(P.x,P.y)) && ContactMass(P[K])>0) InterlockedMin(ContactTimes[P[K]],asuint(SafeTime));
+	}
+	HitFace[Lane] = Face;
+	HitNormal[Lane] = float4(N,Gap);
+	HitBaryScore[Lane] = float4(Bary,Score);
+	InterlockedOr(HitMask[Lane/32], 1u << (Lane%32));
+}
+
+// Only lane zero owns the manifold. Ascending set bits reproduce the exact
+// list order even when more than one tile is needed for a dense hash cell.
+void ReduceContactHits(inout uint Chosen[CHIFFON_CONTACT_SLOTS], inout uint3 ChosenCorners[CHIFFON_CONTACT_SLOTS],
+	inout float Scores[CHIFFON_CONTACT_SLOTS], inout float4 Normals[CHIFFON_CONTACT_SLOTS], inout float3 Barys[CHIFFON_CONTACT_SLOTS])
+{
+	for (uint Word=0; Word<ContactMaskWords; ++Word)
+	{
+		uint Bits = HitMask[Word];
+		while (Bits)
+		{
+			uint H = Word*32 + firstbitlow(Bits);
+			Bits &= Bits - 1;
+			uint Face = HitFace[H];
+			uint4 F = ParticleFaces[Face];
+			float3 N = HitNormal[H].xyz, Bary = HitBaryScore[H].xyz;
+			float Gap = HitNormal[H].w, Score = HitBaryScore[H].w;
+			uint Slot=CHIFFON_CONTACT_SLOTS; float Worst=-1.e30; uint WorstSlot=0;
+			// Reduce only adjacent, similarly oriented triangles of the same patch.
+			// Disconnected parallel layers retain their own constraints.
+			[unroll] for (uint K=0; K<CHIFFON_CONTACT_SLOTS; ++K)
+			{
+				// Slots fill in order and are never removed during this search.
+				if (Chosen[K]==0xffffffffu || Chosen[K]==Face) { Slot=K; break; }
+				uint3 Other=ChosenCorners[K];
+				uint Shared=uint(Other.x==F.x || Other.x==F.y || Other.x==F.z)+uint(Other.y==F.x || Other.y==F.y || Other.y==F.z)+uint(Other.z==F.x || Other.z==F.y || Other.z==F.z);
+				if (Shared>=2 && dot(Normals[K].xyz,N)>0.98) { Slot=K; break; }
+				if (Scores[K]>Worst) { Worst=Scores[K]; WorstSlot=K; }
+			}
+			if (Slot==CHIFFON_CONTACT_SLOTS) Slot=WorstSlot;
+			if (Chosen[Slot]!=0xffffffffu && CountContacts) InterlockedAdd(ContactTotals[6],1);
+			if (Chosen[Slot]==0xffffffffu || Score<Scores[Slot] || (Score==Scores[Slot] && Face<Chosen[Slot]))
+			{ Chosen[Slot]=Face; ChosenCorners[Slot]=F.xyz; Scores[Slot]=Score; Normals[Slot]=float4(N,Gap); Barys[Slot]=Bary; }
+		}
+	}
+}
+
+void CollectClothContacts(uint I, uint G, float Radius, bool CCD, float3 X, float3 X0, FContactNeighbors Neighbors, uint Lane,
 	inout uint Chosen[CHIFFON_CONTACT_SLOTS], inout float Scores[CHIFFON_CONTACT_SLOTS], inout float4 Normals[CHIFFON_CONTACT_SLOTS], inout float3 Barys[CHIFFON_CONTACT_SLOTS])
 {
-	if (CountContacts) InterlockedAdd(ContactTotals[5],1);
+	if (Lane == 0 && CountContacts) InterlockedAdd(ContactTotals[5],1);
+	// Reduction revisits these corners for every accepted candidate. Keep
+	// them with the selected faces, avoiding a dependent SRV load per slot.
+	uint3 ChosenCorners[CHIFFON_CONTACT_SLOTS];
 	uint Levels = ~Heads[HashMask+1];
 	while (Levels != 0)
 	{
@@ -137,112 +259,49 @@ void CollectClothContacts(uint I, uint G, float Radius, bool CCD, float3 X, floa
 		Next=float3(Step.x!=0?Next.x:1.e30,Step.y!=0?Next.y:1.e30,Step.z!=0?Next.z:1.e30);
 		while (true)
 		{
-		uint Node = Heads[CellHash(Cell,L)];
-		while (Node!=0xffffffffu)
-		{
-			uint Current=Node; Node = Links[Node];
-			if (CountContacts) InterlockedAdd(ContactTotals[7],1);
-			// Reject hash aliases and duplicate entries before loading geometry.
-			int4 Stored = HashCells[Current];
-			if (!HashNodeIn(Stored, Cell, L)) continue;
-			uint Face = HashNodeFace(Current, Stored);
-			uint4 F=Faces[Face];
-			if (!ClothFace(F) || CollisionRules[G*(GroupCount+2)+F.w]==0) continue;
-			uint PA=0, PB=0, PC=0;
-			float3 A=FacePositions[3*Face].xyz, B=FacePositions[3*Face+1].xyz, C=FacePositions[3*Face+2].xyz;
-			float3 OldA=A, OldB=B, OldC=C;
-			float3 Lo=min(A,min(B,C)), Hi=max(A,max(B,C));
-			if (CCD)
+			uint Node = Heads[CellHash(Cell,L)];
+			while (Node!=0xffffffffu)
 			{
-				PA=uint(Mapping[F.x]); PB=uint(Mapping[F.y]); PC=uint(Mapping[F.z]);
-				if (I==PA || I==PB || I==PC) continue;
-				OldA=FacePrevious[3*Face].xyz; OldB=FacePrevious[3*Face+1].xyz; OldC=FacePrevious[3*Face+2].xyz;
-				Lo=min(Lo,min(OldA,min(OldB,OldC))); Hi=max(Hi,max(OldA,max(OldB,OldC)));
+				if (Lane < ContactMaskWords) HitMask[Lane] = 0;
+				// Every lane walks the same immutable chain, so all lanes reach each barrier.
+				uint Mine = 0xffffffffu;
+				uint Count = 0;
+				[loop] while (Node != 0xffffffffu && Count < CHIFFON_THREAD_GROUP_SIZE)
+				{
+					if (Lane == Count) Mine = Node;
+					Node = Links[Node];
+					++Count;
+				}
+				GroupMemoryBarrierWithGroupSync();
+				if (Mine != 0xffffffffu)
+				{
+					int4 Stored = HashCells[Mine];
+					if (HashNodeIn(Stored, Cell, L))
+						TestClothFace(I, G, Radius, CCD, X, X0, Neighbors, HashNodeFace(Mine, Stored), Lane);
+				}
+				GroupMemoryBarrierWithGroupSync();
+				if (Lane == 0)
+				{
+					if (CountContacts) InterlockedAdd(ContactTotals[7],Count);
+					ReduceContactHits(Chosen, ChosenCorners, Scores, Normals, Barys);
+				}
+				GroupMemoryBarrierWithGroupSync();
 			}
-			Lo-=Radius; Hi+=Radius;
-			if (any(max(X,X0)<Lo) || any(min(X,X0)>Hi)) continue;
-			if (!CCD)
-			{
-				// A discrete contact needs neither the particles nor the previous triangle of a face outside the margin.
-				PA=uint(Mapping[F.x]); PB=uint(Mapping[F.y]); PC=uint(Mapping[F.z]);
-				if (I==PA || I==PB || I==PC) continue;
-			}
-			// Structural neighbors cannot produce a contact, including during a sweep.
-			if (IsContactNeighbor(I, Neighbors, PA, PB, PC)) continue;
-			float3 RN=cross(B-A,C-A); float NL=length(RN);
-			if (NL<1.e-8) continue;
-			float3 N=RN/NL;
-			float Signed=dot(X-A,N);
-			// Without a sweep the distance to the triangle is at least the distance to its plane, so a point
-			// beyond the margin from the plane is rejected before the closest-point search.
-			if (!CCD && abs(Signed)>Radius*1.0001) continue;
-			float3 Q=ClosestTriangle(X,A,B,C), D=X-Q;
-			float Distance=length(D);
-			float TOI=0; float3 SweepBary=0,SweepNormal=0;
-			bool Swept=false;
-			if (CCD) Swept=SweepPointTriangle(X0,X,OldA,A,OldB,B,OldC,C,TOI,SweepBary,SweepNormal);
-			if (Distance>=Radius && !Swept) continue;
-			float3 RA=RestPositions[PA], RB=RestPositions[PB], RC=RestPositions[PC];
-			float3 RestDelta=RestPositions[I]-ClosestTriangle(RestPositions[I],RA,RB,RC);
-			float RestDistance=length(RestDelta);
-			if (F.w==G+1 && RestDistance<1.e-4) continue;
-			// Never demand a gap larger than the modeled separation of the same cloth.
-			float Gap=F.w==G+1 ? min(Radius,RestDistance*0.8) : Radius;
-			float Side=Signed>=0 ? 1 : -1;
-			bool OverFace=Distance<=abs(Signed)+1.e-4;
-			if (OverFace)
-			{
-				if (!CCD) { OldA=FacePrevious[3*Face].xyz; OldB=FacePrevious[3*Face+1].xyz; OldC=FacePrevious[3*Face+2].xyz; }
-				float3 OldN=cross(OldB-OldA,OldC-OldA);
-				float OldLength=length(OldN);
-				float OldSide=OldLength>1.e-8 ? dot(PreviousPositions[I].xyz-OldA,OldN)/OldLength : 0;
-				if (abs(OldSide)>1.e-4) Side=OldSide>0 ? 1 : -1;
-				float3 RestN=cross(RB-RA,RC-RA);
-				float RestSide=dot(RestDelta,RestN)/max(length(RestN),1.e-8);
-				if (RestDistance<4*Radius && abs(RestSide)>.5*RestDistance) Side=RestSide>0 ? 1 : -1;
-				N*=Side;
-			}
-			else N=Distance>1.e-6 ? D/Distance : N*Side;
-			float3 Bary=ContactBarycentric(Q,A,B,C);
-			if (Swept) { N=SweepNormal; Bary=SweepBary; Q=A*Bary.x+B*Bary.y+C*Bary.z; D=X-Q; }
-			float Depth=Gap-dot(D,N);
-			if (Depth<=0 && !Swept) continue;
-			float Score=Swept ? -100000+TOI : -Depth;
-			uint Slot=CHIFFON_CONTACT_SLOTS; float Worst=-1.e30; uint WorstSlot=0;
-			// Reduce only adjacent, similarly oriented triangles of the same patch.
-			// Disconnected parallel layers retain their own constraints.
-			[unroll] for (uint K=0; K<CHIFFON_CONTACT_SLOTS; ++K)
-			{
-				if (Chosen[K]==0xffffffffu) { if (Slot==CHIFFON_CONTACT_SLOTS) Slot=K; continue; }
-				uint4 Other=Faces[Chosen[K]];
-				uint Shared=uint(Other.x==F.x || Other.x==F.y || Other.x==F.z)+uint(Other.y==F.x || Other.y==F.y || Other.y==F.z)+uint(Other.z==F.x || Other.z==F.y || Other.z==F.z);
-				if (Chosen[K]==Face || (Shared>=2 && dot(Normals[K].xyz,N)>0.98)) { Slot=K; break; }
-				if (Scores[K]>Worst) { Worst=Scores[K]; WorstSlot=K; }
-			}
-			if (Slot==CHIFFON_CONTACT_SLOTS) Slot=WorstSlot;
-			if (Chosen[Slot]!=0xffffffffu && CountContacts) InterlockedAdd(ContactTotals[6],1);
-			if (Chosen[Slot]==0xffffffffu || Score<Scores[Slot] || (Score==Scores[Slot] && Face<Chosen[Slot]))
-			{ Chosen[Slot]=Face; Scores[Slot]=Score; Normals[Slot]=float4(N,Gap); Barys[Slot]=Bary; }
-			if (Swept)
-			{
-				float3 Relative=(X-X0)-((A-OldA)*Bary.x+(B-OldB)*Bary.y+(C-OldC)*Bary.z);
-				float SafeTime=saturate(TOI-Gap/max(abs(dot(Relative,N)),1.e-6)-1.e-5);
-				uint4 P=uint4(I,PA,PB,PC);
-				[unroll] for (uint K=0; K<4; ++K) if ((K == 0 || ContactMovesTarget(P.x,P.y)) && ContactMass(P[K])>0) InterlockedMin(ContactTimes[P[K]],asuint(SafeTime));
-			}
-		}
-		if (all(Cell==EndCell)) break;
-		// Completed axes must not step past EndCell at a boundary tie. Each
-		// remaining step then moves one cell closer to the destination.
-		Next=float3(Cell.x==EndCell.x?1.e30:Next.x,Cell.y==EndCell.y?1.e30:Next.y,Cell.z==EndCell.z?1.e30:Next.z);
-		uint Axis=Next.x<Next.y ? (Next.x<Next.z?0:2) : (Next.y<Next.z?1:2);
-		Cell[Axis]+=Step[Axis]; Next[Axis]+=Delta[Axis];
+			if (all(Cell==EndCell)) break;
+			// Completed axes must not step past EndCell at a boundary tie. Each
+			// remaining step then moves one cell closer to the destination.
+			Next=float3(Cell.x==EndCell.x?1.e30:Next.x,Cell.y==EndCell.y?1.e30:Next.y,Cell.z==EndCell.z?1.e30:Next.z);
+			uint Axis=Next.x<Next.y ? (Next.x<Next.z?0:2) : (Next.y<Next.z?1:2);
+			Cell[Axis]+=Step[Axis]; Next[Axis]+=Delta[Axis];
 		}
 	}
 }
-void BuildClothContacts(uint I)
+void BuildClothContacts(uint Query, uint Lane)
 {
-	if (I >= NumParticles) return;
+	if (Query >= RangeCount) return; // Uniform across the group, including dispatch padding.
+	// The receiver list preserves particle order, so a full range is the identity.
+	uint I = Query;
+	[branch] if (RangeCount != NumParticles) I = CollisionWork[RangeStart + Query];
 	uint Chosen[CHIFFON_CONTACT_SLOTS]; float Scores[CHIFFON_CONTACT_SLOTS]; float4 Normals[CHIFFON_CONTACT_SLOTS]; float3 Barys[CHIFFON_CONTACT_SLOTS];
 	[unroll] for (uint K=0; K<CHIFFON_CONTACT_SLOTS; ++K) { Chosen[K]=0xffffffffu; Scores[K]=1.e30; }
 	uint G=Meta[I].y;
@@ -264,20 +323,22 @@ void BuildClothContacts(uint I)
 	if (Active(I) && InvMass(I)>0 && Radius>0 && HasTargetOverlap)
 	{
 		FContactNeighbors Neighbors = LoadContactNeighbors(I);
-		if (CCD) CollectClothContacts(I, G, Radius, true, X, X0, Neighbors, Chosen, Scores, Normals, Barys);
-		else CollectClothContacts(I, G, Radius, false, X, X, Neighbors, Chosen, Scores, Normals, Barys);
+		if (CCD) CollectClothContacts(I, G, Radius, true, X, X0, Neighbors, Lane, Chosen, Scores, Normals, Barys);
+		else CollectClothContacts(I, G, Radius, false, X, X, Neighbors, Lane, Chosen, Scores, Normals, Barys);
 	}
+	if (Lane != 0) return;
 	[unroll] for (uint K=0; K<CHIFFON_CONTACT_SLOTS; ++K)
 	{
-		uint Slot=K*NumParticles+I;
+		uint Slot=K*RangeCount+Query;
 		ContactFaces[Slot]=Chosen[K]; ContactLambdas[Slot]=0;
 		if (Chosen[K]==0xffffffffu) continue;
 		ContactNormals[Slot]=Normals[K]; ContactBarycentrics[Slot]=float4(Barys[K],0);
-		uint4 F=Faces[Chosen[K]]; uint4 P=uint4(I,Mapping[F.x],Mapping[F.y],Mapping[F.z]);
+		uint4 F=ParticleFaces[Chosen[K]]; uint4 P=uint4(I,F.xyz);
 		[unroll] for (uint J=0; J<4; ++J) if ((J == 0 || ContactMovesTarget(P.x,P.y)) && ContactMass(P[J])>0) InterlockedAdd(ContactDegrees[P[J]],1);
 		if (CountContacts) InterlockedAdd(ContactTotals[8],1);
 	}
 }
+#endif
 void AccumulateContact(uint P, float3 D)
 {
 	// Per-contact degree relaxation bounds the per-particle sum. cm / 65536.
@@ -288,10 +349,15 @@ void AccumulateContact(uint P, float3 D)
 }
 void SolveClothContact(uint Slot)
 {
-	if (Slot>=NumParticles*CHIFFON_CONTACT_SLOTS) return;
+	// Only read the slots populated by this substep's build, including empty slots.
+	if (Slot>=RangeCount) return;
 	uint Face=ContactFaces[Slot]; if (Face==0xffffffffu) return;
-	uint I=Slot%NumParticles; uint4 F=Faces[Face];
-	uint4 P=uint4(I,Mapping[F.x],Mapping[F.y],Mapping[F.z]);
+	uint QueryCount=RangeCount/CHIFFON_CONTACT_SLOTS;
+	uint Query=Slot%QueryCount;
+	uint I=Query;
+	[branch] if (QueryCount!=NumParticles) I=CollisionWork[RangeStart+Query];
+	uint4 F=ParticleFaces[Face];
+	uint4 P=uint4(I,F.xyz);
 	float3 Bary=ContactBarycentrics[Slot].xyz;
 	float4 Gradient=float4(1,-Bary);
 	float4 Mass=float4(ContactMass(P.x),ContactMass(P.y),ContactMass(P.z),ContactMass(P.w));

@@ -151,19 +151,43 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 				UsedColors[Col][Word] |= uint64(1) << Bit;
 			}
 		}
+		// Runtime GPU layout only: word offsets for each color (plus sentinel), then
+		// 16 words per prism. The original inner-to-outer tet order is significant.
 		int32 PrismCursor = 0;
+		Out->SoftPrismTets.SetNumZeroed(ColorBuckets.Num() + 1);
 		for (const auto& Bucket : ColorBuckets)
 		{
 			if (Bucket.IsEmpty()) continue;
+			Out->SoftPrismTets[Out->SoftPrismColorOffsets.Num()] = Out->SoftPrismTets.Num();
 			Out->SoftPrismColorOffsets.Add(PrismCursor);
 			for (int32 PIdx : Bucket)
 			{
-				const auto& Tets = Prisms[PIdx].Tets;
+				const auto& Prism = Prisms[PIdx];
+				const auto& Tets = Prism.Tets;
+				for (int32 K = 0; K < 4; ++K)
+					Out->SoftPrismTets.Add(Prism.Columns.IsValidIndex(K) ? uint32(Prism.Columns[K]) : MAX_uint32);
 				for (int32 K = 0; K < 6; ++K)
-					Out->SoftPrismTets.Add(Tets.IsValidIndex(K) ? Tets[K] : MAX_uint32);
+				{
+					const uint32 Tet = Tets.IsValidIndex(K) ? Tets[K] : MAX_uint32;
+					uint32 Corners = 0;
+					if (Tet != MAX_uint32)
+					{
+						// A four-bit local address selects one of four columns in three layers.
+						for (int32 J = 0; J < 4; ++J)
+						{
+							const uint32 Node = Cook.SoftTets[Tet].Nodes[J];
+							const int32 Column = Prism.Columns.IndexOfByKey(int32(Node % Count));
+							check(Column != INDEX_NONE);
+							Corners |= (4u * (Node / Count) + Column) << (4 * J);
+						}
+					}
+					Out->SoftPrismTets.Add(Tet);
+					Out->SoftPrismTets.Add(Corners);
+				}
 				++PrismCursor;
 			}
 		}
+		Out->SoftPrismTets[Out->SoftPrismColorOffsets.Num()] = Out->SoftPrismTets.Num();
 		Out->SoftPrismColorOffsets.Add(PrismCursor);
 	}
 	Out->SoftBacking = Cook.SoftBacking;

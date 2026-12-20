@@ -55,6 +55,10 @@ void FChiffonSolverRecorder::ChooseCollision()
 		const double Total = FMath::Max(1.0, double(Data->Faces.Num()) + ParticleCount);
 		bCompactCollision = CompactMode > 0 || (CompactMode < 0 && Active <= Total * FMath::Clamp(CVarCompactCollisionRatio.GetValueOnRenderThread(), 0.f, 1.f));
 		bSplitHash = CompactMode != 0 && bStableContacts && Work.SkinnedFaces.Y > 0 && Work.MovingFaces.Y > 0;
+		// ContactBuild uses a whole workgroup per receiver, independent of hash density.
+		// Keep the existing full-dispatch reference for CompactCollision=0.
+		if (bStableContacts)
+			ClothQueries = CompactMode == 0 ? FIntPoint(0, ParticleCount) : Work.ClothParticles;
 	}
 	// Stable cloth moves every substep. Cache only the separate skin query, never XPBD candidates.
 	// Mixed caching is opt-in: on dense skins list writes and divergent queries can outweigh saved reads.
@@ -71,7 +75,7 @@ void FChiffonSolverRecorder::ChooseCollision()
 		// First sweep of a new hash overwrites every active receiver's query.
 	}
 	FRDGBufferSRVRef CollisionWorkSRV = nullptr;
-	if (bCompactCollision || bSplitHash)
+	if (bCompactCollision || bSplitHash || (ClothQueries.Y > 0 && uint32(ClothQueries.Y) < ParticleCount))
 	{
 		if (!State.CollisionWork.Buffer)
 		{
@@ -83,7 +87,7 @@ void FChiffonSolverRecorder::ChooseCollision()
 		}
 		CollisionWorkSRV = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.CollisionWork.Buffer));
 	}
-	// Bound also on the baseline path; only the compact collision shader permutations read it.
+	// Full dispatches use the identity mapping and never read this fallback.
 	Common.CollisionWork = CollisionWorkSRV ? CollisionWorkSRV : GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Mapping));
 	bGroupBounds = bStableContacts && Frame.Groups.Num() > 1 && !(bClothEdges && !bEdgeManifold);
 	Common.UseGroupBounds = bGroupBounds;
@@ -119,7 +123,9 @@ void FChiffonSolverRecorder::BindCollision(FRDGBufferRef BoneRows, bool bReset)
 	Common.MaxThickness = FMath::Max(0.001f, Frame.MaxThickness());
 	const uint32 Count = Data->Faces.Num();
 	// Edge queries decode a 2x2x2 node layout; the finer grid is only for vertex-face contacts.
-	Common.HashSlotShift = bStableContacts && !bClothEdges ? 5u : 3u;
+	// Bound the extra node storage for the 4x4x4 grid to 20 MiB.
+	const uint32 FineShift = Count <= 32768u ? 6u : 5u;
+	Common.HashSlotShift = bStableContacts && !bClothEdges ? FineShift : 3u;
 	const auto& Work = State.CollisionWork;
 	auto AllocateHash = [&](FTriangleHash& Hash, FIntPoint Faces, uint32 ActiveFaces)
 	{
@@ -150,6 +156,18 @@ void FChiffonSolverRecorder::BindCollision(FRDGBufferRef BoneRows, bool bReset)
 			Common.HashSlotShift == 3 ? Count : uint32(Work.HashFaces.Y));
 	}
 	BindHash(SurfaceHash);
+	// Hash at the maximum thickness of receivers of this source. Edge pairs
+	// take the maximum of both sides, so keep the full margin for cloth edges.
+	TArray<float, TInlineAllocator<16>> Padding;
+	const float ExtraReach = bClothContacts && ClothContactMode() >= 2 ? Common.MaxThickness : 0.f;
+	for (int32 Source = 0; Source < Frame.Groups.Num() + 2; ++Source)
+	{
+		const bool bEdgeSource = bClothEdges && Source > 0 && Source <= Frame.Groups.Num();
+		Padding.Add((bEdgeSource ? Common.MaxThickness : Frame.SourceThickness(Source)) + ExtraReach);
+	}
+	Common.HashPadding = GraphBuilder.CreateSRV(ChiffonQueue::Upload(GraphBuilder, TEXT("Chiffon.HashPadding"),
+		sizeof(float), Padding.Num(), Padding.GetData(), Padding.Num() * sizeof(float)));
+	Common.ParticleFaces = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->ParticleFaces));
 	Common.CollisionRules = GraphBuilder.CreateSRV(ChiffonQueue::Upload(GraphBuilder, TEXT("Chiffon.CollisionRules"), sizeof(uint32), Frame.CollisionRules.Num(), Frame.CollisionRules.GetData(), Frame.CollisionRules.Num() * sizeof(uint32)));
 	Common.Faces = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->Faces));
 	Common.FaceEdges = GraphBuilder.CreateSRV(GraphBuilder.RegisterExternalBuffer(State.Static->FaceEdges));
@@ -178,7 +196,9 @@ void FChiffonSolverRecorder::BindCollision(FRDGBufferRef BoneRows, bool bReset)
 			Common.EdgeContactPlanes=GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16,EdgeSlots),TEXT("Chiffon.EdgeContactPlanes")));
 			Common.EdgeContactLambdas=GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4,EdgeSlots),TEXT("Chiffon.EdgeContactLambdas")));
 		}
-		const uint32 Slots = ParticleCount * 12;
+		// Slots belong to queries. Degrees, sweep times and reaction deltas still belong
+		// to all particles, including targets that never initiate a query.
+		const uint32 Slots = FMath::Max(1u, uint32(ClothQueries.Y) * 12u);
 		Common.ContactTimes = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, ParticleCount), TEXT("Chiffon.ContactTimes")));
 		Common.ContactFaces = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(4, Slots), TEXT("Chiffon.ContactFaces")));
 		Common.ContactNormals = GraphBuilder.CreateUAV(GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, Slots), TEXT("Chiffon.ContactNormals")));
@@ -221,7 +241,7 @@ void FChiffonSolverRecorder::BuildClothContacts()
 	BuildHash(SurfaceHash);
 	ChiffonQueue::Clear(GraphBuilder, Common.ContactTimes, 0x3f800000u, PassFlags);
 	ChiffonQueue::Clear(GraphBuilder, Common.ContactDegrees, 0u, PassFlags);
-	Pass(ChiffonPass::ContactBuild, ParticleCount);
+	Pass(ChiffonPass::ContactBuild, ClothQueries.Y, ClothQueries.X);
 	if (bEdgeManifold)
 	{
 		if (Common.EdgeCandidateCapacity>0)
@@ -241,7 +261,7 @@ void FChiffonSolverRecorder::BuildClothContacts()
 void FChiffonSolverRecorder::SolveClothContacts()
 {
 	ChiffonQueue::Clear(GraphBuilder, Common.ContactDeltas, 0u, PassFlags);
-	Pass(ChiffonPass::ContactSolve, ParticleCount * 12);
+	Pass(ChiffonPass::ContactSolve, ClothQueries.Y * 12, ClothQueries.X);
 	if (bEdgeManifold) Pass(ChiffonPass::EdgeContactSolve, Common.NumQueryEdges * 4);
 	Pass(ChiffonPass::ContactApply, ParticleCount);
 }
@@ -260,7 +280,7 @@ void FChiffonSolverRecorder::RunMeshContacts(int32 Iteration)
 		if ((!bStableContacts || bSkinnedContacts) && !bFuseContacts)
 		{
 			if (bSplitHash) BindHash(SkinHash);
-			Pass(ChiffonPass::TriangleContact, ParticleCount);
+			Pass(bSplitHash ? ChiffonPass::SkinContact : ChiffonPass::TriangleContact, ParticleCount);
 			if (bSplitHash) BindHash(SurfaceHash);
 		}
 		// Edges against edges once per substep, by distance colors: each dispatch moves both ends of its edges.
