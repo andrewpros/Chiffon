@@ -112,9 +112,10 @@ def probe():
         meta('describe_toolset', {'toolset_name': 'ToolsetRegistry.AgentSkillToolset'})
         skills = call('ListSkills', {}, 'ToolsetRegistry.AgentSkillToolset')
         paths = [path for path in skills if path.startswith('/Chiffon/')]
-        assert len(paths) == 2, paths
+        assert len(paths) == 3, paths
         details = call('GetSkills', {'SkillPaths': paths}, 'ToolsetRegistry.AgentSkillToolset')
         assert any('実効範囲' in entry['instructions'] for entry in details.values())
+        assert any('start_inspection' in entry['instructions'] for entry in details.values())
         if chain_mesh_path:
             suggestions = call('detect_bone_chain_candidates', chain_args)
             assert suggestions
@@ -165,7 +166,7 @@ def probe():
                         print('CHIFFON_MCP_WINDOW ' + json.dumps(sample), flush=True)
                     time.sleep(0.12)
                 assert len(stamps) == 2, (requested, sample)
-        outcome.append('CHIFFON_MCP_HTTP_TEST_PASSED: discovery, authoring, diagnostics and two Skills')
+        outcome.append('CHIFFON_MCP_HTTP_TEST_PASSED: discovery, authoring, diagnostics and three Skills')
     except Exception:
         outcome.append('CHIFFON_MCP_HTTP_TEST_FAILED: ' + traceback.format_exc())
     finally:

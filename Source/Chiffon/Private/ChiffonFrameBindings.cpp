@@ -10,7 +10,8 @@
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 
-FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Component, const UChiffonDeformer& Deformer, const FVector& WorldWindVelocity)
+FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Component, const UChiffonDeformer& Deformer, const FVector& WorldWindVelocity,
+	TArray<FName>* ReferenceShapeBones)
 {
 	FChiffonFrame Frame;
 	if (Deformer.Settings.Contains(nullptr)) return Frame;
@@ -75,7 +76,12 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	const USkinnedAsset* Asset = Component.GetSkinnedAsset();
 	const FSkeletalMeshRenderData* RenderData = Asset ? Asset->GetResourceForRendering() : nullptr;
 	TArray<FMatrix44f> RefToLocals;
-	if (RenderData && RenderData->LODRenderData.IsValidIndex(Component.GetPredictedLODLevel()))
+	if (ReferenceShapeBones && Asset)
+	{
+		ReferenceShapeBones->Reset();
+		RefToLocals.Init(FMatrix44f::Identity, Asset->GetRefBasesInvMatrix().Num());
+	}
+	else if (RenderData && RenderData->LODRenderData.IsValidIndex(Component.GetPredictedLODLevel()))
 	{
 		Component.GetCurrentRefToLocalMatrices(RefToLocals, Component.GetPredictedLODLevel());
 	}
@@ -198,6 +204,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 				{
 					Frame.Capsules.Emplace(FVector3f(A), Radius + Setting->CollisionThickness);
 					Frame.Capsules.Emplace(FVector3f(B), 0);
+					if (ReferenceShapeBones) ReferenceShapeBones->Add(Body->BoneName);
 				};
 				for (const auto& Sphere : Body->AggGeom.SphereElems)
 				{

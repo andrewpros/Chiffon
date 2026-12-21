@@ -18,7 +18,9 @@ struct FChiffonFrameBindings
 		TArray<int32> CollisionGroups;
 		TArray<uint32> Rules;
 	};
-	FChiffonFrame Capture(const USkinnedMeshComponent& Component, const UChiffonDeformer& Deformer, const FVector& WorldWindVelocity = FVector::ZeroVector);
+	// Inspection supplies a sink for shape labels and uses the mesh reference pose without evaluating animation.
+	FChiffonFrame Capture(const USkinnedMeshComponent& Component, const UChiffonDeformer& Deformer, const FVector& WorldWindVelocity = FVector::ZeroVector,
+		TArray<FName>* ReferenceShapeBones = nullptr);
 
 private:
 	TArray<FGroup> Groups;

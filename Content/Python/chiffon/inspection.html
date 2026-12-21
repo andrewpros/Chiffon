@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja"><meta charset="UTF-8"><title>Chiffon Inspection</title>
+<style>
+body{background:#102333;color:#ebf2fa;font:15px system-ui;margin:3% auto;width:min(94%,1100px)}
+header{display:flex;align-items:center;gap:16px;flex-wrap:wrap}h1{font-size:25px}
+select,input{padding:7px;background:#203d51;border:1px solid #568797;color:white;border-radius:5px}
+main{display:grid;grid-template-columns:1fr 1fr;gap:16px}canvas{width:100%;background:#091824;border-radius:10px}
+section{min-width:0}p{line-height:1.65;color:#b9d3e4}b{color:#ff956e}strong{color:#60eed2}
+</style>
+<header><h1>Chiffon Inspection</h1><select id="card"></select><select id="shot"></select>
+<select id="metric"><option value="12">物理形状への侵入</option><option value="13">素体の内向き側</option><option value="14">基準からの変位</option></select></header>
+<p id="summary"></p>
+<main><section><h3>初期形状 A</h3><canvas width="850" height="850"></canvas></section>
+<section><h3 id="caption"></h3><canvas width="850" height="850"></canvas></section></main>
+<p>回転 <input type="range" id="angle" min="-180" max="180" value="0">　
+<strong>青緑</strong> 0 mm 〜 <b>橙</b> 5 mm 以上　紫は素体交差面の頂点　白枠は固定点</p>
+<p>描画頂点の投影図。奥側の点も表示します。素体の内向き側は表面から20 mm以内の推定です。変位は C で衝突なし、風で重力あり無風を基準にします。</p>
+<script>
+const data=/*DATA*/;
+const el=id=>document.getElementById(id);
+const card=el('card'), shot=el('shot'), metric=el('metric'), angle=el('angle');
+const kinds={C:'初期衝突 C',gravity:'重力あり無風',depth:'最大侵入',offset:'最大変位',new_cuts:'最多の新規交差'};
+for(const c of data.cards)if(c.worst)card.add(new Option(c.group+'  '+c.name,c.group));
+function select(){
+ shot.replaceChildren();
+ for(const k in kinds)if(data.maps.some(m=>m.group==card.value&&m.kind===k))shot.add(new Option(kinds[k],k));
+ draw();
+}
+function draw(){
+ const c=data.cards[+card.value], find=k=>data.maps.find(m=>m.group===c.group&&m.kind===k);
+ const pair=[find('A'),find(shot.value)];
+ el('caption').textContent=kinds[shot.value]+'  /  '+pair[1].case+'  /  f'+pair[1].frame;
+ const mm=x=>x.toFixed(2)+' mm';
+ el('summary').textContent='初期押し出し '+mm(c.initial_push_mm)+'　風での最大侵入 '+mm(c.worst.depth.value)+'　最大変位 '+mm(c.worst.offset.value)+'　新規交差 '+c.worst.new_cuts.value+' 面　停止後 '+mm(c.remaining_mm);
+ const a=angle.value*Math.PI/180;
+ let l=Infinity,r=-Infinity,b=Infinity,t=-Infinity;
+ const sets=pair.map(m=>{
+  const v=new DataView(Uint8Array.from(atob(m.points),x=>x.charCodeAt(0)).buffer),points=[];
+  for(let i=0;i<v.byteLength;i+=16){
+   const x=v.getFloat32(i,true)*Math.sin(a)+v.getFloat32(i+4,true)*Math.cos(a),y=-v.getFloat32(i+8,true);
+   l=Math.min(l,x);r=Math.max(r,x);b=Math.min(b,y);t=Math.max(t,y);
+   points.push([x,y,v.getUint8(i+Number(metric.value)),v.getUint8(i+15)]);
+  }
+  return points.sort((p,q)=>((p[3]&2)-(q[3]&2))||p[2]-q[2]);
+ });
+ const scale=790/Math.max(.001,r-l,t-b);
+ document.querySelectorAll('canvas').forEach((canvas,i)=>{
+  const ctx=canvas.getContext('2d');ctx.clearRect(0,0,850,850);
+  for(const [x,y,value,flags] of sets[i]){
+   const X=425+(x-(l+r)/2)*scale,Y=425+(y-(t+b)/2)*scale,f=Math.min(value/50,1);
+   ctx.fillStyle=(flags&2)?'#ec72ff':'rgb('+(65+190*f)+','+(210-104*f)+','+(194-145*f)+')';
+   const h=flags&2?4:value?3:1.7;
+   ctx.fillRect(X-h,Y-h,2*h,2*h);
+   if(flags&1){ctx.strokeStyle='#ffffff99';ctx.strokeRect(X-h,Y-h,2*h,2*h)}
+  }
+ });
+}
+card.onchange=select;shot.onchange=metric.onchange=angle.oninput=draw;select();
+</script></html>

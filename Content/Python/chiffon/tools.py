@@ -150,6 +150,35 @@ class ChiffonTools(unreal.ToolsetDefinition):
         ChiffonTools._require_deformer(deformer)
         return unreal.ChiffonAutomationLibrary.get_performance(deformer)
 
+    @toolset_registry.tool_call
+    @staticmethod
+    def start_inspection(deformer: unreal.ChiffonDeformer, body_slots: list[str], lod: int = 0,
+                         detailed: bool = False, unit_wind: bool = True, tolerance_mm: float = 1.0) -> dict[str, str]:
+        """Start reference pose and wind inspection on an isolated GPU simulation. No animation or asset edits.
+
+        Supply body material slots on the same mesh, or [] for the configured separate body or no body test.
+        Unit wind overrides both wind factors in the test only. Poll get_inspection with run_id.
+        """
+        from . import inspection
+        ChiffonTools._require_deformer(deformer)
+        return inspection.start(deformer, body_slots, lod, detailed, unit_wind, tolerance_mm)
+
+    @toolset_registry.tool_call
+    @staticmethod
+    def get_inspection(run_id: str) -> dict[str, str]:
+        """Return progress, errors or completed inspection findings and local report paths.
+        Frames include reused still-air frames, counted separately in reused.
+        """
+        from . import inspection
+        return inspection.status(run_id)
+
+    @toolset_registry.tool_call
+    @staticmethod
+    def cancel_inspection(run_id: str) -> dict[str, str]:
+        """Stop after draining the pending GPU readback and CPU measurement. Does not change assets."""
+        from . import inspection
+        return inspection.status(run_id, cancel=True)
+
     @staticmethod
     def _require_deformer(deformer: unreal.ChiffonDeformer) -> None:
         if not isinstance(deformer, unreal.ChiffonDeformer):

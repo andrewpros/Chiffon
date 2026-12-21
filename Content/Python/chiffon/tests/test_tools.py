@@ -48,7 +48,7 @@ class ChiffonToolTests(ToolCallTestCase):
     def test_registration_and_skills(self):
         skills = self.call('ListSkills', {}, 'ToolsetRegistry.AgentSkillToolset')
         paths = [p for p in skills if p.startswith('/Chiffon/')]
-        self.assertEqual(len(paths), 2)
+        self.assertEqual(len(paths), 3)
         details = self.call('GetSkills', {'SkillPaths': paths}, 'ToolsetRegistry.AgentSkillToolset')
         for path in paths:
             self.assertIn(path, details)

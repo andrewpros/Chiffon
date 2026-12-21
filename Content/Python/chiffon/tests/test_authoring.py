@@ -40,17 +40,19 @@ class ChiffonAuthoringTests(ToolCallTestCase):
             'detect_bone_chain_candidates', 'generate_swings_from_bone_chains',
             'add_swing', 'duplicate_swing', 'move_swing', 'remove_swing', 'get_state', 'rebuild',
             'get_diagnostics', 'get_preview', 'configure_preview', 'reset_cloth', 'get_performance',
+            'start_inspection', 'get_inspection', 'cancel_inspection',
         })
         result = unreal.ToolsetRegistry.execute_tool('ToolsetRegistry.AgentSkillToolset', 'ListSkills', '{}')
         self.assertFalse(result.get_editor_property('error'))
         paths = [path for path in json.loads(result.get_editor_property('value'))['returnValue'] if path.startswith('/Chiffon/')]
-        self.assertEqual(len(paths), 2)
+        self.assertEqual(len(paths), 3)
         result = unreal.ToolsetRegistry.execute_tool('ToolsetRegistry.AgentSkillToolset', 'GetSkills', json.dumps({'SkillPaths': paths}))
         self.assertFalse(result.get_editor_property('error'))
         skills = json.loads(result.get_editor_property('value'))['returnValue']
         tuning = next(value['instructions'] for key, value in skills.items() if 'Tuning' in key)
         optimization = next(value['instructions'] for key, value in skills.items() if 'Optimization' in key)
         self.assertIn('CPUソルバ時間', optimization)
+        self.assertTrue(any('start_inspection' in item['instructions'] for item in skills.values()))
         for content in ['追従先', '実効範囲', '連続衝突', 'リボン', 'フリル', '完全固定']:
             self.assertIn(content, tuning)
 
