@@ -1,0 +1,12 @@
+{
+	"Character_Default": {
+		"bUseBendConstraints": null
+	},
+	"Character_Changed": {
+		"bUseBendConstraints": null,
+		"Settings[1].BendStiffness": {
+			"key": "Settings[1].BendStiffness",
+			"value": "0.000000"
+		}
+	}
+}

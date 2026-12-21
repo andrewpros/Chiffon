@@ -84,11 +84,11 @@ Reference: a garment with 10,000 vertices (the default reduction simulates 6,952
 | | Lightweight Mode (default) | Standard mode |
 | --- | ---: | ---: |
 | GPU time | about 0.4 ms | about 1.1 ms |
-| Bend constraints | No | Yes |
+| Bend constraints in this test | Off | On |
 | Self collision | No | Yes |
 
 - Specs: GeForce RTX 4070 Ti / Core i7-13700K / Windows 11 / UnrealEngine 5.8.4 / D3D12
-- Conditions: one character walking, 60 Hz, default settings
+- Conditions: one character walking at 60 Hz. These measurements predate per-card bending in Lightweight Mode. Both modes now use each card’s **Bend Stiffness**. Set it to 0 to disable bending.
 
 ## More information
 

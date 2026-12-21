@@ -85,7 +85,6 @@ void ChiffonCustomizeSolverDetails(IDetailLayoutBuilder& Layout)
 	};
 
 	Solver.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bLightweightMode), UChiffonDeformer::StaticClass());
-	Solver.AddProperty(GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bUseBendConstraints), UChiffonDeformer::StaticClass());
 	Solver.AddCustomRow(LOCTEXT("QualityRow", "Quality"))
 	.NameContent()
 	[

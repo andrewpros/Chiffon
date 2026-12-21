@@ -257,7 +257,7 @@ struct FChiffonFrame
 	bool bCoarseToFineStretch = false;
 	int32 CapsulePushOutIterations = -1;
 	int32 MeshPushOutIterations = 1;
-	/** Solve the cooked bend constraints. False skips them and their colors (Lightweight Mode or the deformer's Bend Constraints off), which also allows the parallel CPU solve. */
+	/** True when at least one active cloth card requests bending. Both solver modes use the same card stiffnesses. */
 	bool bBendConstraints = true;
 	bool bColored = false;
 	bool bSoftColored = true;

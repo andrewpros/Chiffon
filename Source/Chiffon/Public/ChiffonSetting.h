@@ -451,8 +451,8 @@ public:
 		ToolTip="How much longer than at rest edges and anchor distances may get. 0.05 = 5%."))
 	float MaxStretch = 0.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(EditCondition="Mode == EChiffonCardMode::Simulate", EditConditionHides, DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to folding. 0 = folds freely."))
-	float BendStiffness = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(EditCondition="Mode == EChiffonCardMode::Simulate", EditConditionHides, DisplayName="Bend Stiffness", ClampMin="0", ClampMax="1", ToolTip="Resistance to folding in both modes. 0 disables bend constraints for this card. 1 is the maximum."))
+	float BendStiffness = 0.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Motion", meta=(EditCondition="Mode == EChiffonCardMode::Simulate", EditConditionHides, DisplayName="Shape Stiffness", ClampMin="0", ClampMax="1",
 		ToolTip="Restores the local direction of connected edges relative to the animated shape. 0 disables the local shape constraint."))

@@ -119,11 +119,11 @@ struct FOptimizationRun
 	bool bOK = true;
 };
 
-enum class ELightweightTest { Standard, Lightweight, SwitchMode, SwitchReference };
+enum class EBendTest { Enabled, Disabled, SwitchMode, SwitchReference };
 
 FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ESPMode::ThreadSafe> Data,
 	int32 Mode, bool bColored, int32 Scenario, int32 Frames, bool bReadback, int32 Fuse = 0, bool bTethers = false, bool bPerturb = false,
-	const TArray<FIntPoint>& SpringIterations = {}, ELightweightTest Lightweight = ELightweightTest::Standard,
+	const TArray<FIntPoint>& SpringIterations = {}, EBendTest BendTest = EBendTest::Enabled,
 	TFunction<void(int32, FChiffonFrame&, float&)> ConfigureFrame = {}, bool bOutputTangents = true) // Fuse: chiffon.FuseMask, 0 reference passes; bPerturb moves gravity and shape stiffness by one ulp
 {
 	TGuardConsoleVariable<int32> FusePasses(TEXT("chiffon.FusePasses"), Fuse != 0 ? 1 : 0, ECVF_SetByConsole);
@@ -180,13 +180,16 @@ FOptimizationRun RunOptimizationMesh(TSharedPtr<const FChiffonSimulationData, ES
 			if (!bReadback && Tick == 15)
 				State.DispatchLogRequest = INDEX_NONE;
 			const bool bSwitchInterval = Tick >= Frames / 3 && Tick < 2 * Frames / 3;
-			// Lightweight Mode reaches the solver as its overrides: here, bend constraints off.
-			Frame.bBendConstraints = !(Lightweight == ELightweightTest::Lightweight ||
-				(Lightweight == ELightweightTest::SwitchMode && bSwitchInterval));
-			if (Lightweight == ELightweightTest::SwitchMode || Lightweight == ELightweightTest::SwitchReference)
+			if (BendTest == EBendTest::Disabled)
 			{
-				// The explicit reference disables exactly the constraints skipped by the profile.
-				Frame.Groups[0].Constraints.Y = Lightweight == ELightweightTest::SwitchReference && bSwitchInterval ? 0.f : 0.2f;
+				Frame.Groups[0].Constraints.Y = 0.f;
+				Frame.bBendConstraints = false;
+			}
+			if (BendTest == EBendTest::SwitchMode || BendTest == EBendTest::SwitchReference)
+			{
+				// Compare skipping an all-zero bend pass to executing it with zero stiffness.
+				Frame.Groups[0].Constraints.Y = bSwitchInterval ? 0.f : 0.2f;
+				Frame.bBendConstraints = BendTest == EBendTest::SwitchReference || !bSwitchInterval;
 				Frame.bTriangleCollision = bSwitchInterval;
 				Frame.CollisionRules[1] = Frame.bTriangleCollision;
 			}
@@ -453,6 +456,9 @@ bool FChiffonLightweightSelfCollisionTest::RunTest(const FString& Parameters)
 	Owner->bLightweightMode = true;
 	FChiffonFrameBindings Bindings;
 	const FChiffonFrame Targets = Bindings.Capture(*Mesh, *Owner);
+	TestFalse(TEXT("New cloth cards skip bending"), Targets.bBendConstraints);
+	TestEqual(TEXT("New cards default to zero bend stiffness"), Jacket->BendStiffness, 0.f);
+	Jacket->BendStiffness = 0.5f;
 	TestTrue(TEXT("Lightweight Mode keeps unsimulated parts and Collide With Groups, but no self collision without the opt-in"),
 		Targets.CollisionRules == TArray<uint32>({1,0,1,0, 1,1,0,0}));
 	TestTrue(TEXT("Lightweight targets use discrete contacts"), Targets.Groups.Num() == 2 && !Targets.Groups.ContainsByPredicate([](const auto& G) { return G.EdgeContacts != 0 || G.ContinuousContacts != 0; }));
@@ -479,7 +485,7 @@ bool FChiffonLightweightSelfCollisionTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("One opt-in enables shared mesh passes"), Light.bTriangleCollision);
 	TestTrue(TEXT("Only jacket sees itself"), Light.CollisionRules == TArray<uint32>({0,0,0,0, 0,0,1,0}));
 	TestTrue(TEXT("No lightweight card runs edge contacts or CCD, including the opted-in jacket"), Light.Groups.Num() == 2 && !Light.Groups.ContainsByPredicate([](const auto& G) { return G.EdgeContacts != 0 || G.ContinuousContacts != 0; }));
-	TestFalse(TEXT("Lightweight Mode turns bend constraints off even when the deformer keeps them"), Light.bBendConstraints);
+	TestTrue(TEXT("Lightweight mode keeps authored bending"), Light.bBendConstraints);
 	Jacket->bSelfCollision = false;
 	TestFalse(TEXT("Self Collision must also be enabled"), Bindings.Capture(*Mesh, *Owner).bTriangleCollision);
 	Jacket->bSelfCollision = true;
@@ -493,9 +499,29 @@ bool FChiffonLightweightSelfCollisionTest::RunTest(const FString& Parameters)
 	const FChiffonFrame Standard = Bindings.Capture(*Mesh, *Owner);
 	TestTrue(TEXT("Standard mode restores per-card edge contacts and CCD"), Standard.Groups.Num() == 2 && !Standard.Groups.ContainsByPredicate([](const auto& G) { return G.EdgeContacts != 1 || G.ContinuousContacts != 1; }));
 	TestTrue(TEXT("Standard mode restores body and other-card rules"), Standard.CollisionRules == TArray<uint32>({1,1,1,0, 1,1,1,0}));
-	TestTrue(TEXT("Standard mode solves bend constraints by default"), Standard.bBendConstraints);
-	Owner->bUseBendConstraints = false;
-	TestFalse(TEXT("The deformer switch turns bend constraints off in standard mode"), Bindings.Capture(*Mesh, *Owner).bBendConstraints);
+	TestTrue(TEXT("Standard mode keeps authored bending"), Standard.bBendConstraints);
+	for (bool bLightweight : {true, false})
+	{
+		Owner->bLightweightMode = bLightweight;
+		Hair->BendStiffness = 0.f;
+		Jacket->BendStiffness = 0.375f;
+		const FChiffonFrame Cards = Bindings.Capture(*Mesh, *Owner);
+		TestTrue(TEXT("Only the jacket bends in either mode"), Cards.bBendConstraints &&
+			Cards.Groups[0].Constraints.Y == 0.f && Cards.Groups[1].Constraints.Y == 0.375f);
+		Jacket->BendStiffness = 0.f;
+		TestFalse(TEXT("All zero skips bends"), Bindings.Capture(*Mesh, *Owner).bBendConstraints);
+		Jacket->BendStiffness = 2.f;
+		TestEqual(TEXT("Bend stiffness saturates at one"), Bindings.Capture(*Mesh, *Owner).Groups[1].Constraints.Y, 1.f);
+		Jacket->bEnabled = false;
+		TestFalse(TEXT("Disabled cards cannot request bends"), Bindings.Capture(*Mesh, *Owner).bBendConstraints);
+		Jacket->bEnabled = true;
+		for (EChiffonCardMode Mode : {EChiffonCardMode::Follow, EChiffonCardMode::SoftBody})
+		{
+			Jacket->Mode = Mode;
+			TestFalse(TEXT("Non-cloth cards cannot request bends"), Bindings.Capture(*Mesh, *Owner).bBendConstraints);
+		}
+		Jacket->Mode = EChiffonCardMode::Simulate;
+	}
 	return !HasAnyErrors();
 }
 
@@ -685,8 +711,8 @@ bool FChiffonLightweightModeTest::RunTest(const FString& Parameters)
 	const auto Data = MakeOptimizationMesh(9);
 	for (bool bColored : {false, true}) for (int32 Fuse : {0, 15})
 	{
-		const auto Reference = RunOptimizationMesh(Data, 4, bColored, 0, 36, true, Fuse, true, false, {}, ELightweightTest::SwitchReference);
-		const auto Actual = RunOptimizationMesh(Data, 4, bColored, 0, 36, true, Fuse, true, false, {}, ELightweightTest::SwitchMode);
+		const auto Reference = RunOptimizationMesh(Data, 4, bColored, 0, 36, true, Fuse, true, false, {}, EBendTest::SwitchReference);
+		const auto Actual = RunOptimizationMesh(Data, 4, bColored, 0, 36, true, Fuse, true, false, {}, EBendTest::SwitchMode);
 		if (!TestTrue(TEXT("GPU readbacks complete"), Reference.bOK && Actual.bOK && Actual.Render.Num() == 36 && Reference.Render.Num() == 36)) return false;
 		for (int32 Tick = 0; Tick < 36; ++Tick)
 		{
@@ -701,14 +727,14 @@ bool FChiffonLightweightModeTest::RunTest(const FString& Parameters)
 		for (int32 Mode : {0, 1, 1, 0})
 		{
 			const auto Run = RunOptimizationMesh(Large, 4, false, 0, 48, false, 15, true, false, {},
-				Mode ? ELightweightTest::Lightweight : ELightweightTest::Standard);
+				Mode ? EBendTest::Disabled : EBendTest::Enabled);
 			if (!TestTrue(TEXT("Benchmark completed"), Run.bOK && Run.Times.Num() == 48)) return false;
 			Times[Mode].Append(Run.Times.GetData() + 16, 32);
 		}
 		for (int32 Mode = 0; Mode < 2; ++Mode)
 		{
 			Times[Mode].Sort();
-			AddInfo(FString::Printf(TEXT("Lightweight=%d particles=%d GPU median=%.4f ms p95=%.4f ms samples=%d"), Mode,
+			AddInfo(FString::Printf(TEXT("BendsDisabled=%d particles=%d GPU median=%.4f ms p95=%.4f ms samples=%d"), Mode,
 				Large->Particles.Num(), Times[Mode][32], Times[Mode][60], Times[Mode].Num()));
 		}
 	}
@@ -796,7 +822,7 @@ bool FChiffonGpuPreviewGrabTest::RunTest(const FString& Parameters)
 	auto Target = [](int32 Tick) { return FVector3f(1, -3 - Tick * 0.3f, -2); };
 	auto Run = [&](bool bHold, bool bWide = false)
 	{
-		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Lightweight,
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, EBendTest::Disabled,
 			[&](int32 Tick, FChiffonFrame& Frame, float& Dt)
 			{
 				Dt = 1.f / 120; // Alternates frames with and without a solver tick.
@@ -906,7 +932,7 @@ bool FChiffonTravelingWindTest::RunTest(const FString& Parameters)
 		Frame.Groups[0].WindAcceleration = FVector4f(360, 0, 0, 0);
 		Frame.Groups[0].WindWave = FVector4f(0, 360, 0, UE_TWO_PI / 6.f);
 	};
-	const auto GPU = RunOptimizationMesh(Data, 0, true, 0, 12, true, 0, false, false, {}, ELightweightTest::Standard, Configure);
+	const auto GPU = RunOptimizationMesh(Data, 0, true, 0, 12, true, 0, false, false, {}, EBendTest::Enabled, Configure);
 	if (!TestTrue(TEXT("GPU wind readback"), GPU.bOK && GPU.Particles.Num() == 12)) return false;
 	FChiffonCpuSkinData Skin;
 	for (uint32 P : Data->RenderToParticle)
@@ -1188,7 +1214,7 @@ bool FChiffonResetWarmupTest::RunTest(const FString& Parameters)
 	constexpr int32 Frames = 10, ResetFrame = 6, Tip = 22, Pinned = 2;
 	auto Run = [&](int32 WarmupTicks)
 	{
-		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, EBendTest::Enabled,
 			[WarmupTicks](int32 Tick, FChiffonFrame& Frame, float&)
 			{
 				Frame.WarmupTicks = WarmupTicks; // Ignored until the serial changes.
@@ -1288,7 +1314,7 @@ bool FChiffonSimulationBlendTest::RunTest(const FString& Parameters)
 	constexpr int32 Frames = 10, BlendFrame = 6, PauseFrom = 3, Tip = 22;
 	auto Run = [&](TFunction<float(int32)> Blend)
 	{
-		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, EBendTest::Enabled,
 			[Blend](int32 Tick, FChiffonFrame& Frame, float&)
 			{
 				Frame.SimulationBlend = Blend(Tick);
@@ -1451,7 +1477,7 @@ bool FChiffonPinInertiaTest::RunTest(const FString& Parameters)
 			Card.MotionLimits.AngularInertia = .6f;
 		}
 	};
-	const auto GPU = RunOptimizationMesh(Data, 0, true, 0, 2, true, 0, false, false, {}, ELightweightTest::Standard, Configure);
+	const auto GPU = RunOptimizationMesh(Data, 0, true, 0, 2, true, 0, false, false, {}, EBendTest::Enabled, Configure);
 	if (!TestTrue(TEXT("Pin inertia readback"), GPU.bOK && GPU.Particles.Num() == 2)) return false;
 	FChiffonCpuSkinData Skin;
 	for (uint32 P : Data->RenderToParticle)
@@ -1496,7 +1522,7 @@ bool FChiffonRotationInertiaTest::RunTest(const FString& Parameters)
 	constexpr float Step = 0.02f;
 	auto Run = [&](float Inertia, float MaxSpeed, float TeleportAngle, bool bTurn)
 	{
-		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, EBendTest::Enabled,
 			[=](int32 Tick, FChiffonFrame& Frame, float&)
 			{
 				const float Angle = bTurn ? Step * FMath::Max(0, Tick - TurnFrom + 1) : 0.f;
@@ -1533,7 +1559,7 @@ bool FChiffonBackstopTest::RunTest(const FString& Parameters)
 	constexpr int32 Frames = 12;
 	auto Run = [&](float Clearance0, float Clearance1)
 	{
-		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, EBendTest::Enabled,
 			[=](int32, FChiffonFrame& Frame, float&)
 			{
 				for (int32 G = 0; G < 2; ++G) Frame.Groups[G].Acceleration = FVector4f(0, -980, 0, 0.05f);
@@ -1570,7 +1596,7 @@ bool FChiffonBackstopTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Without the backstop the tips sink below the skin"), FreeDepth < -0.5f);
 	TestTrue(TEXT("The backstop keeps the particles at the skin surface"), LimitedDepth > -0.1f);
 	// Sub-tick render frames (Ticks == 0) and SimulationBlend == 0 frames skip solver-only transient buffers while keeping backstop and collision intact.
-	const FOptimizationRun SubTick = RunOptimizationMesh(Data, 1, false, 0, 16, true, 0, false, false, {}, ELightweightTest::Standard,
+	const FOptimizationRun SubTick = RunOptimizationMesh(Data, 1, false, 0, 16, true, 0, false, false, {}, EBendTest::Enabled,
 		[](int32 Tick, FChiffonFrame& Frame, float& Dt)
 		{
 			Dt = 1.f / 120.f;
@@ -1592,7 +1618,7 @@ bool FChiffonCapsuleFrictionTest::RunTest(const FString& Parameters)
 	constexpr int32 Frames = 24;
 	auto Run = [&](float Friction, bool bExtras)
 	{
-		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, ELightweightTest::Standard,
+		return RunOptimizationMesh(Data, 0, false, 0, Frames, true, 0, false, false, {}, EBendTest::Enabled,
 			[=](int32, FChiffonFrame& Frame, float&)
 			{
 				for (int32 G = 0; G < 2; ++G) Frame.Groups[G].Acceleration = FVector4f(-400, -980, 0, 0.02f);

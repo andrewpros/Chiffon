@@ -65,7 +65,8 @@ void UChiffonDeformer::OnCookEvent(UE::Cook::ECookEvent CookEvent, UE::Cook::FCo
 namespace
 {
 const FGuid ChiffonDeformerVersion(0x7B37E6C1, 0x2A2845DC, 0x95E908D6, 0x468FCBD2);
-FCustomVersionRegistration RegisterChiffonDeformerVersion(ChiffonDeformerVersion, 5, TEXT("ChiffonDeformer"));
+constexpr int32 PerCardBendVersion = 6;
+FCustomVersionRegistration RegisterChiffonDeformerVersion(ChiffonDeformerVersion, PerCardBendVersion, TEXT("ChiffonDeformer"));
 }
 
 void UChiffonDeformer::Serialize(FArchive& Ar)
@@ -107,6 +108,24 @@ void UChiffonDeformer::Serialize(FArchive& Ar)
 	if (Ar.IsLoading())
 	{
 		MaxUpdatesPerFrame = ClampChiffonMaxUpdatesPerFrame(MaxUpdatesPerFrame);
+	}
+}
+
+void UChiffonDeformer::PostLoad()
+{
+	Super::PostLoad();
+	// Wait for the instanced cards to be deserialized. Lightweight mode alone
+	// must never erase the authored stiffness, even on older assets.
+	if (!bUseBendConstraints_DEPRECATED && GetLinkerCustomVersion(ChiffonDeformerVersion) < PerCardBendVersion)
+	{
+		for (UChiffonSetting* Card : Settings)
+		{
+			if (Card && Card->Mode == EChiffonCardMode::Simulate)
+			{
+				Card->BendStiffness = 0.f;
+			}
+		}
+		bUseBendConstraints_DEPRECATED = true;
 	}
 }
 

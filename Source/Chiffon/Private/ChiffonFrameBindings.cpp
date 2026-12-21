@@ -16,7 +16,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 	if (Deformer.Settings.Contains(nullptr)) return Frame;
 	// Lightweight Mode only overrides settings here; the solvers never test it.
 	const bool bLightweight = Deformer.bLightweightMode;
-	Frame.bBendConstraints = !bLightweight && Deformer.bUseBendConstraints;
+	Frame.bBendConstraints = false;
 	Frame.SolverMode = Deformer.SolverMode;
 	Frame.AsyncCompute = Deformer.AsyncCompute;
 	Frame.bUseMorphTargets = Deformer.bUseMorphTargetsForSimulation;
@@ -150,6 +150,7 @@ FChiffonFrame FChiffonFrameBindings::Capture(const USkinnedMeshComponent& Compon
 			Card.Constraints.X = 0;
 			Card.Constraints.Y = 0;
 		}
+		Frame.bBendConstraints |= Card.Constraints.Y > 0.f;
 		Card.WindAcceleration = FVector4f(WindAcceleration * FMath::Max(0.f, Setting->WindResponse), 0.f);
 		if (WaveNumber > 0.f && Setting->WindResponse > 0.f && Setting->Mode == EChiffonCardMode::Simulate)
 		{

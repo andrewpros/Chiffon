@@ -194,8 +194,7 @@ void FChiffonSettingDetails::CustomizeDetails(IDetailLayoutBuilder& Layout)
 			Rows, &UChiffonSetting::bUseBackstop);
 	}
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, Stiffness));
-	const TAttribute<bool> BendMode = TAttribute<bool>::CreateLambda([Owner]() { return !Owner.IsValid() || (!Owner->bLightweightMode && Owner->bUseBendConstraints); });
-	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness)).IsEnabled(BendMode);
+	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, BendStiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, ShapeStiffness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, SoftBodySoftness));
 	Add(GET_MEMBER_NAME_CHECKED(UChiffonSetting, VolumePreservation));

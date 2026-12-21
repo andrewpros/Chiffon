@@ -111,7 +111,7 @@ Build it by stacking layers such as height, distance from bones, and hand painti
 | Max Swing Distance | 50 cm | How far it may move from the skinned position |
 | Stretch Stiffness | 1.0 | Higher values stretch less |
 | Allowed Stretch | 0 | 0.05 allows up to 5% stretch |
-| Bend Stiffness | 1.0 | Higher values fold less. Standard mode only |
+| Bend Stiffness | 0 | Applies per card in both modes. 0 disables bending and 1 gives the strongest resistance to folding |
 | Shape Stiffness | 0.6 | Higher values keep the original shape more |
 | Skin Position Stiffness | 0 | Higher values follow the animation more closely |
 | Damping | 0.2 | Higher values settle faster |
@@ -196,7 +196,7 @@ If the surface folds during a sudden stop, lower **Swing Strength** or **Swing L
 
 | Setting | Default | Effect |
 | --- | ---: | --- |
-| Lightweight Mode | On | Skips bend constraints and some collisions to reduce cost |
+| Lightweight Mode | On | Skips cloth CCD and edge contacts. Each card keeps its bend stiffness |
 | Substeps | 2 | Higher values are more stable but cost more |
 | Iterations | 2 | Higher values are stiffer but cost more |
 | Teleport Distance | 100 cm | Resets the cloth when the character moves farther than this in one frame |

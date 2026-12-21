@@ -111,7 +111,7 @@ Python と MCP の ChiffonTools では `detect_bone_chain_candidates` の戻り�
 | 最大の揺れ幅（Max Swing Distance） | 50 cm | スキン位置から離れられる距離 |
 | 伸び剛性（Stretch Stiffness） | 1.0 | 大きいほど伸びにくい |
 | 許容する伸び（Allowed Stretch） | 0 | 0.05で5%まで伸びる |
-| 曲げ剛性（Bend Stiffness） | 1.0 | 大きいほど折れにくい。通常モードのみ |
+| 曲げ剛性（Bend Stiffness） | 0 | 通常・軽量の両モードでカードごとに設定。0 で曲げ拘束を無効にし、1 で最も折れにくくなる |
 | 形状の保持（Shape Stiffness） | 0.6 | 大きいほど元の形を保つ |
 | スキン位置への追従（Skin Position Stiffness） | 0 | 大きいほどアニメーションどおりに動く |
 | 減衰（Damping） | 0.2 | 大きいほど早く止まる |
@@ -196,7 +196,7 @@ Python と MCP の ChiffonTools では `detect_bone_chain_candidates` の戻り�
 
 | 項目 | 既定値 | 効果 |
 | --- | ---: | --- |
-| 軽量モード（Lightweight Mode） | オン | 曲げ拘束と一部の衝突を省いて軽くする |
+| 軽量モード（Lightweight Mode） | オン | 布の CCD とエッジ接触を省く。曲げ剛性は各カードの値を使う |
 | サブステップ（Substeps） | 2 | 多いほど安定するが重い |
 | 反復回数（Iterations） | 2 | 多いほど硬いが重い |
 | テレポート判定距離（Teleport Distance） | 100 cm | 1フレームでこれより大きく動くと揺れをリセットする |

@@ -54,7 +54,7 @@ struct FMount
 bool IsSaved(const FProperty* Property)
 {
 	// The cook cache is rebuilt from the settings, so its format is not covered.
-	return !Property->HasAnyPropertyFlags(CPF_Transient) && Property->GetFName() != GET_MEMBER_NAME_CHECKED(UChiffonDeformer, CookCaches);
+	return !Property->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) && Property->GetFName() != GET_MEMBER_NAME_CHECKED(UChiffonDeformer, CookCaches);
 }
 
 bool IsOurs(const UField* Type)
@@ -574,6 +574,40 @@ bool FChiffonCompatFormatTest::RunTest(const FString& Parameters)
 				return false;
 			}
 			Expected.Add(Pair.Key, Pair.Value);
+		}
+		const TSharedPtr<FJsonObject>* Removed = nullptr;
+		if (Pending->TryGetObjectField(TEXT("removed"), Removed))
+		{
+			for (const auto& Pair : FromJson(*Removed))
+			{
+				const FString* OldValue = Expected.Find(Pair.Key);
+				if (!TestTrue(TEXT("Pending removal must match a released property: ") + Pair.Key,
+					(Pair.Key.StartsWith(TEXT("type.")) || Pair.Key.StartsWith(TEXT("default."))) &&
+					OldValue && OldValue->Equals(Pair.Value, ESearchCase::CaseSensitive)))
+				{
+					return false;
+				}
+				Expected.Remove(Pair.Key);
+			}
+		}
+		const TSharedPtr<FJsonObject>* Defaults = nullptr;
+		if (Pending->TryGetObjectField(TEXT("defaults"), Defaults))
+		{
+			for (const auto& Pair : (*Defaults)->Values)
+			{
+				const FString Key(*Pair.Key);
+				const TSharedPtr<FJsonObject>* Change = nullptr;
+				FString From, To;
+				FString* Previous = Expected.Find(Key);
+				if (!TestTrue(TEXT("Default transition must match the released default: ") + Key,
+					Key.StartsWith(TEXT("default.")) && Previous && Pair.Value->TryGetObject(Change) &&
+					(*Change)->TryGetStringField(TEXT("from"), From) && (*Change)->TryGetStringField(TEXT("to"), To) &&
+					Previous->Equals(From, ESearchCase::CaseSensitive) && !From.Equals(To, ESearchCase::CaseSensitive)))
+				{
+					return false;
+				}
+				*Previous = To;
+			}
 		}
 		for (const auto& Pair : (*Transitions)->Values)
 		{

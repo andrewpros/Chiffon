@@ -109,12 +109,8 @@ public:
 	UPROPERTY(Instanced, BlueprintReadOnly, Category="Swings")
 	TArray<TObjectPtr<UChiffonCookCache>> CookCaches;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Lightweight Mode", ToolTip="Skip bend constraints, Cloth CCD and Edge Contacts. Self collision needs each card's Self Collision in Lightweight Mode. Unsimulated parts, the Body Mesh and Collide With Groups follow the card settings, with discrete contacts. Distance, shape, skin position, stretch limits and Physics Asset collisions use their authored settings."))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Lightweight Mode", ToolTip="Skip Cloth CCD and Edge Contacts. Self collision requires each card's Self Collision in Lightweight Mode. Bend Stiffness follows each cloth card in both modes. Unsimulated parts, the Body Mesh and Collide With Groups use discrete contacts."))
 	bool bLightweightMode = true;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Bend Constraints", EditCondition="!bLightweightMode",
-		ToolTip="Solve bend constraints for all swings. Off skips them entirely (each swing's Bend Stiffness is then unused), like Lightweight Mode, which always skips them."))
-	bool bUseBendConstraints = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Solver", meta=(DisplayName="Substeps", ClampMin="1", ClampMax="16", ToolTip="Default subdivisions of each physics tick. Individual motion cards can override this count."))
 	int32 Substeps = 2;
@@ -195,6 +191,7 @@ public:
 	float TeleportAngle = 0.f;
 
 	virtual void Serialize(FArchive& Ar) override;
+	virtual void PostLoad() override;
 
 	virtual UMeshDeformerInstanceSettings* CreateSettingsInstance(UMeshComponent* InMeshComponent) override;
 	virtual UMeshDeformerInstance* CreateInstance(UMeshComponent* InMeshComponent, UMeshDeformerInstanceSettings* InSettings) override;
@@ -216,4 +213,9 @@ public:
 
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
 #endif
+
+private:
+	// Read the retired solver switch only when loading old tagged assets.
+	UPROPERTY()
+	bool bUseBendConstraints_DEPRECATED = true;
 };

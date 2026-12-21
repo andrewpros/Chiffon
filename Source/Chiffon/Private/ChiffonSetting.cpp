@@ -6,12 +6,19 @@
 namespace
 {
 const FGuid ChiffonSettingVersion(0xDDAE15C3, 0x94F74481, 0xA5840239, 0x0C1A5BE7);
-FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, 7, TEXT("ChiffonSetting"));
+constexpr int32 ZeroBendDefaultVersion = 8;
+FCustomVersionRegistration RegisterChiffonSettingVersion(ChiffonSettingVersion, ZeroBendDefaultVersion, TEXT("ChiffonSetting"));
 }
 
 void UChiffonSetting::Serialize(FArchive& Ar)
 {
 	Ar.UsingCustomVersion(ChiffonSettingVersion);
+	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() &&
+		Ar.CustomVer(ChiffonSettingVersion) >= 1 && Ar.CustomVer(ChiffonSettingVersion) < ZeroBendDefaultVersion)
+	{
+		// Versions 1-7 omitted the default stiffness. Explicitly saved values override this below.
+		BendStiffness = 1.f;
+	}
 	if (Ar.IsLoading() && Ar.IsPersistent() && !Ar.IsTransacting() && Ar.CustomVer(ChiffonSettingVersion) < 1)
 	{
 		// Old packages omit properties equal to the old class defaults. Restore

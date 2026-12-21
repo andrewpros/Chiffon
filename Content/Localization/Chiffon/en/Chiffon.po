@@ -878,8 +878,8 @@ msgstr "Lightweight Mode"
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bLightweightMode [BoolProperty ToolTip meta-data]
 #: /Script/Chiffon.ChiffonDeformer:bLightweightMode [BoolProperty ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonDeformer:bLightweightMode"
-msgid "Skip bend constraints, Cloth CCD and Edge Contacts. Self collision needs each card's Self Collision in Lightweight Mode. Unsimulated parts, the Body Mesh and Collide With Groups follow the card settings, with discrete contacts. Distance, shape, skin position, stretch limits and Physics Asset collisions use their authored settings."
-msgstr "Skip bend constraints, Cloth CCD and Edge Contacts. Self collision needs each card's Self Collision in Lightweight Mode. Unsimulated parts, the Body Mesh and Collide With Groups follow the card settings, with discrete contacts. Distance, shape, skin position, stretch limits and Physics Asset collisions use their authored settings."
+msgid "Skip Cloth CCD and Edge Contacts. Self collision requires each card's Self Collision in Lightweight Mode. Bend Stiffness follows each cloth card in both modes. Unsimulated parts, the Body Mesh and Collide With Groups use discrete contacts."
+msgstr "Skip Cloth CCD and Edge Contacts. Self collision requires each card's Self Collision in Lightweight Mode. Bend Stiffness follows each cloth card in both modes. Unsimulated parts, the Body Mesh and Collide With Groups use discrete contacts."
 
 #. Key:	ChiffonDeformer:BodyLOD
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyLOD [IntProperty DisplayName meta-data]
@@ -936,20 +936,6 @@ msgstr "Body To Cloth"
 msgctxt "UObjectToolTips,ChiffonDeformer:BodyToCloth"
 msgid "Transform from the body reference pose to the cloth reference pose."
 msgstr "Transform from the body reference pose to the cloth reference pose."
-
-#. Key:	ChiffonDeformer:bUseBendConstraints
-#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bUseBendConstraints [BoolProperty DisplayName meta-data]
-#: /Script/Chiffon.ChiffonDeformer:bUseBendConstraints [BoolProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonDeformer:bUseBendConstraints"
-msgid "Bend Constraints"
-msgstr "Bend Constraints"
-
-#. Key:	ChiffonDeformer:bUseBendConstraints
-#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bUseBendConstraints [BoolProperty ToolTip meta-data]
-#: /Script/Chiffon.ChiffonDeformer:bUseBendConstraints [BoolProperty ToolTip meta-data]
-msgctxt "UObjectToolTips,ChiffonDeformer:bUseBendConstraints"
-msgid "Solve bend constraints for all swings. Off skips them entirely (each swing's Bend Stiffness is then unused), like Lightweight Mode, which always skips them."
-msgstr "Solve bend constraints for all swings. Off skips them entirely (each swing's Bend Stiffness is then unused), like Lightweight Mode, which always skips them."
 
 #. Key:	ChiffonDeformer:bUseColoredSoftBodySolver
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bUseColoredSoftBodySolver [BoolProperty DisplayName meta-data]
@@ -2145,8 +2131,8 @@ msgstr "Bend Stiffness"
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting:BendStiffness [FloatProperty ToolTip meta-data]
 #: /Script/Chiffon.ChiffonSetting:BendStiffness [FloatProperty ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonSetting:BendStiffness"
-msgid "Resistance to folding. 0 = folds freely."
-msgstr "Resistance to folding. 0 = folds freely."
+msgid "Resistance to folding in both modes. 0 disables bend constraints for this card. 1 is the maximum."
+msgstr "Resistance to folding in both modes. 0 disables bend constraints for this card. 1 is the maximum."
 
 #. Key:	ChiffonSetting:bFollowAnimatedFit
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting:bFollowAnimatedFit [BoolProperty DisplayName meta-data]

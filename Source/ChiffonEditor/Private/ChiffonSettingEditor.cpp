@@ -455,7 +455,7 @@ void FChiffonSettingEditor::OnObjectPropertyChanged(UObject* Object, FPropertyCh
 			ScheduleCacheRebuild();
 		}
 		else if (Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bStylizedWind)
-			|| Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bLightweightMode) || Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bUseBendConstraints)
+			|| Name == GET_MEMBER_NAME_CHECKED(UChiffonDeformer, bLightweightMode)
 			|| Event.MemberProperty->IsA<FIntProperty>() || Event.MemberProperty->IsA<FFloatProperty>())
 		{
 			// Cook inputs were handled above. Frame capture reads the remaining numeric settings live.

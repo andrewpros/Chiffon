@@ -22,7 +22,7 @@ const TArray<TPair<FText, FChiffonTuningPreset>>& UChiffonCookLibrary::GetBuiltI
 			return Preset;
 		};
 		TArray<TPair<FText, FChiffonTuningPreset>> Out;
-		Out.Emplace(LOCTEXT("PresetKeepShape1", "KeepShape1"), Make(TEXT("KeepShape1"), 1.f, 1.f, 0.6f, 0.2f, 0, FVector::ZeroVector));
+		Out.Emplace(LOCTEXT("PresetKeepShape1", "KeepShape1"), Make(TEXT("KeepShape1"), 1.f, 0.f, 0.6f, 0.2f, 0, FVector::ZeroVector));
 		Out.Emplace(LOCTEXT("PresetKeepShape2", "KeepShape2"), Make(TEXT("KeepShape2"), 1.f, 1.f, 0.8f, 0.2f, 4, FVector::ZeroVector));
 		Out.Emplace(LOCTEXT("PresetDefault", "Default"), Make(TEXT("Default"), 0.9f, 0.35f, 0.0f, 0.02f, 4));
 		Out.Emplace(LOCTEXT("PresetLight", "Light And Airy"), Make(TEXT("Light And Airy"), 0.85f, 0.1f, 0.0f, 0.01f, 4));

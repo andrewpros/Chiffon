@@ -878,8 +878,8 @@ msgstr "軽量モード"
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bLightweightMode [BoolProperty ToolTip meta-data]
 #: /Script/Chiffon.ChiffonDeformer:bLightweightMode [BoolProperty ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonDeformer:bLightweightMode"
-msgid "Skip bend constraints, Cloth CCD and Edge Contacts. Self collision needs each card's Self Collision in Lightweight Mode. Unsimulated parts, the Body Mesh and Collide With Groups follow the card settings, with discrete contacts. Distance, shape, skin position, stretch limits and Physics Asset collisions use their authored settings."
-msgstr "曲げ拘束、布の CCD、エッジ接触を省きます。自己衝突は揺れごとに軽量モードでの自己衝突を有効にしてください。揺らさない部分、素体、他の揺れとの衝突は離散判定を使います。それ以外の補正と Physics Asset には各設定を使います。"
+msgid "Skip Cloth CCD and Edge Contacts. Self collision requires each card's Self Collision in Lightweight Mode. Bend Stiffness follows each cloth card in both modes. Unsimulated parts, the Body Mesh and Collide With Groups use discrete contacts."
+msgstr "布の CCD とエッジ接触を省きます。自己衝突は各カードで軽量モード用の設定を有効にしてください。曲げ剛性は両モードで各カードの値を使います。揺らさない部分、素体、他の揺れとの衝突は離散判定です。"
 
 #. Key:	ChiffonDeformer:BodyLOD
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:BodyLOD [IntProperty DisplayName meta-data]
@@ -936,20 +936,6 @@ msgstr "\"素体→衣服の変換"
 msgctxt "UObjectToolTips,ChiffonDeformer:BodyToCloth"
 msgid "Transform from the body reference pose to the cloth reference pose."
 msgstr "\"素体の参照ポーズから衣服の参照ポーズへの変換。"
-
-#. Key:	ChiffonDeformer:bUseBendConstraints
-#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bUseBendConstraints [BoolProperty DisplayName meta-data]
-#: /Script/Chiffon.ChiffonDeformer:bUseBendConstraints [BoolProperty DisplayName meta-data]
-msgctxt "UObjectDisplayNames,ChiffonDeformer:bUseBendConstraints"
-msgid "Bend Constraints"
-msgstr "曲げ拘束"
-
-#. Key:	ChiffonDeformer:bUseBendConstraints
-#. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bUseBendConstraints [BoolProperty ToolTip meta-data]
-#: /Script/Chiffon.ChiffonDeformer:bUseBendConstraints [BoolProperty ToolTip meta-data]
-msgctxt "UObjectToolTips,ChiffonDeformer:bUseBendConstraints"
-msgid "Solve bend constraints for all swings. Off skips them entirely (each swing's Bend Stiffness is then unused), like Lightweight Mode, which always skips them."
-msgstr "全体の曲げ拘束を有効にします。オフでは各揺れの曲げ剛性を使いません。軽量モードでは常に無効です。"
 
 #. Key:	ChiffonDeformer:bUseColoredSoftBodySolver
 #. SourceLocation:	/Script/Chiffon.ChiffonDeformer:bUseColoredSoftBodySolver [BoolProperty DisplayName meta-data]
@@ -2145,8 +2131,8 @@ msgstr "曲げ剛性"
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting:BendStiffness [FloatProperty ToolTip meta-data]
 #: /Script/Chiffon.ChiffonSetting:BendStiffness [FloatProperty ToolTip meta-data]
 msgctxt "UObjectToolTips,ChiffonSetting:BendStiffness"
-msgid "Resistance to folding. 0 = folds freely."
-msgstr "折れ曲がりにくさ。0 = 自由に折れる。"
+msgid "Resistance to folding in both modes. 0 disables bend constraints for this card. 1 is the maximum."
+msgstr "通常・軽量の両モードで使う折れ曲がりにくさです。0 でこのカードの曲げ拘束を無効にします。最大は 1 です。"
 
 #. Key:	ChiffonSetting:bFollowAnimatedFit
 #. SourceLocation:	/Script/Chiffon.ChiffonSetting:bFollowAnimatedFit [BoolProperty DisplayName meta-data]

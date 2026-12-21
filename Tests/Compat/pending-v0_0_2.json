@@ -15,10 +15,24 @@
 		"type.ChiffonDeformer.SkinReductionPercent": "float",
 		"type.ChiffonDeformer.SkinReductionMethod": "EChiffonReductionMethod"
 	},
+	"removed": {
+		"default.ChiffonDeformer.bUseBendConstraints": "True",
+		"type.ChiffonDeformer.bUseBendConstraints": "bool"
+	},
+	"defaults": {
+		"default.ChiffonSetting.BendStiffness": {
+			"from": "1.000000",
+			"to": "0.000000"
+		}
+	},
 	"versions": {
+		"version.ChiffonSetting": {
+			"from": "DDAE15C394F74481A58402390C1A5BE7 7",
+			"to": "DDAE15C394F74481A58402390C1A5BE7 8"
+		},
 		"version.ChiffonDeformer": {
 			"from": "7B37E6C12A2845DC95E908D6468FCBD2 3",
-			"to": "7B37E6C12A2845DC95E908D6468FCBD2 5"
+			"to": "7B37E6C12A2845DC95E908D6468FCBD2 6"
 		}
 	}
 }
