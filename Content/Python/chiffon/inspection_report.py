@@ -26,10 +26,13 @@ def scenarios(mask, detailed):
                 seen.add(value)
     yield 'C', mask, False, calm
     yield 'gravity', mask, True, calm
-    directions = [(math.cos(i * math.pi / 4), math.sin(i * math.pi / 4), 0) for i in range(8)]
-    directions.extend([(0, 0, 1), (0, 0, -1)])
-    for speed in ([2, 5, 10] if detailed else [5]):
-        for label, direction in zip(['X', 'XY', 'Y', '-XY', '-X', '-X-Y', '-Y', 'X-Y', 'up', 'down'], directions):
+    labels = ('X', 'XY', 'Y', '-XY', '-X', '-X-Y', '-Y', 'X-Y')
+    horizontal = [(label, (math.cos(i * math.pi / 4), math.sin(i * math.pi / 4), 0))
+                  for i, label in enumerate(labels)]
+    all_directions = horizontal + [('up', (0, 0, 1)), ('down', (0, 0, -1))]
+    sweeps = [(5, horizontal), (10, all_directions)] if detailed else [(5, all_directions)]
+    for speed, directions in sweeps:
+        for label, direction in directions:
             wind = tuple(round(x * speed, 6) for x in direction)
             yield f'{speed}_{label}', mask, True, calm + [wind] * n + calm
     yield 'gust', mask, True, calm + [(10, 0, 0)] * (n // 4) + calm

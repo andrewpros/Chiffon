@@ -4,6 +4,7 @@ Supply -ChiffonInspectDetailed for the full sweep. No animation, editing or savi
 """
 import json
 from pathlib import Path
+from time import perf_counter
 import traceback
 
 import unreal
@@ -31,6 +32,7 @@ def tick(dt):
         if progress['state'] == 'running':
             return
         assert progress['state'] == 'completed', progress
+        elapsed = perf_counter() - started
         assert progress['total'] == progress['frames']
         assert snapshot() == original
         assert Path(progress['heatmap']).is_file() and Path(progress['csv']).is_file()
@@ -40,11 +42,17 @@ def tick(dt):
         assert {'A', 'B', 'C', 'gravity', 'gust', 'reverse'} <= set(report['cases'])
         plan = report['config']['plan']
         cases = [name for name, options in plan.items() if options['gravity'] and name != 'gravity']
+        horizontal = ('X', 'XY', 'Y', '-XY', '-X', '-X-Y', '-Y', 'X-Y')
+        directions = horizontal + ('up', 'down')
+        expected = [f'5_{d}' for d in (horizontal if detailed else directions)]
+        if detailed:
+            expected.extend(f'10_{d}' for d in directions)
+        assert cases == expected + ['gust', 'reverse'], cases
         assert int(progress['reused']) == len(cases) * plan['gravity']['frames']
         assert int(progress['total']) == sum(options['frames'] for options in plan.values())
         assert len(report['cards']) == len(original[1])
         assert any(c.get('worst', {}).get('offset', {}).get('value', 0) > 0 for c in report['cards'])
-        unreal.log('CHIFFON_INSPECTION_PASSED ' + progress['folder'])
+        unreal.log(f"CHIFFON_INSPECTION_PASSED {elapsed:.2f}s {progress['folder']}")
     except Exception:
         unreal.log_error(traceback.format_exc())
     unreal.unregister_slate_post_tick_callback(callback)
@@ -58,7 +66,9 @@ asset = unreal.load_asset(params['ChiffonInspect'])
 slots = [s.strip() for s in params.get('ChiffonBodySlots', '').split(',') if s.strip()]
 original = snapshot()
 previous = ''
+detailed = '-ChiffonInspectDetailed' in command
+started = perf_counter()
 run_id = call('start_inspection', deformer={'refPath': asset.get_path_name()}, body_slots=slots,
-              detailed='-ChiffonInspectDetailed' in command, unit_wind=True)['run_id']
+              detailed=detailed, unit_wind=True)['run_id']
 unreal.EditorPythonScripting.set_keep_python_script_alive(True)
 callback = unreal.register_slate_post_tick_callback(tick)

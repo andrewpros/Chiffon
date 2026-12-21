@@ -157,6 +157,8 @@ class ChiffonTools(unreal.ToolsetDefinition):
         """Start reference pose and wind inspection on an isolated GPU simulation. No animation or asset edits.
 
         Supply body material slots on the same mesh, or [] for the configured separate body or no body test.
+        Standard tests 10 directions at 5 m/s. Detailed tests 8 horizontal directions at 5 m/s and all 10
+        at 10 m/s. Both include separate gust and reversal cases.
         Unit wind overrides both wind factors in the test only. Poll get_inspection with run_id.
         """
         from . import inspection

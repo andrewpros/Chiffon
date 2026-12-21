@@ -17,7 +17,8 @@ chiffon.tools.ChiffonTools の get_state で対象デフォーマーとクック
 ## 実行
 
 start_inspection に deformer、body_slots、lod を渡す。通常は unit_wind=true で検査中だけ風の影響度と倍率を 1 にする。
-detailed=true で 2・5・10 m/s を調べる。返された run_id を get_inspection で数秒ごとに確認し、必要なら cancel_inspection で中断する。
+通常は 5 m/s で水平8方向と上下を調べる。detailed=true では 5 m/s で水平8方向、10 m/s で水平8方向と上下の計18通りを調べる。
+どちらも突風と反転を別に検査する。返された run_id を get_inspection で数秒ごとに確認し、必要なら cancel_inspection で中断する。
 完了後は JSON、CSV と HTML の分布図を読む。
 
 ## 判定
