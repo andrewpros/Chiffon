@@ -24,7 +24,12 @@ void BuildProxyConstraints(FChiffonSimulationData& Data, const UChiffonDeformer&
 		++Removed[Data.Particles[P].Y];
 	}
 	Data.ProxyRanges.SetNumZeroed(Data.Particles.Num());
-	TArray<FChiffonUInt4> Contacts;
+	TArray<FChiffonUInt4> Contacts, Curvature;
+	// The cached skin retains the original render positions, including vertices removed
+	// by reduction. Link distinct welds only within a card. Normalize signed zero.
+	const bool bHasReference = Cook.CpuSkin.Positions.Num() == Data.RenderToParticle.Num();
+	TMap<FUintVector4, int32> FirstWeld;
+	auto Bits = [](float X) { return X == 0.f ? 0u : FMath::AsUInt(X); };
 	for (int32 Weld = 0; Weld < Data.MemberRanges.Num(); ++Weld)
 	{
 		const FIntPoint Range = Data.MemberRanges[Weld];
@@ -33,6 +38,19 @@ void BuildProxyConstraints(FChiffonSimulationData& Data, const UChiffonDeformer&
 		const int32 Group = Data.Particles[Data.RenderToParticle[A]].Y;
 		if (Removed[Group] <= 0 || Deformer.Settings[Group]->Mode != EChiffonCardMode::Simulate) continue;
 		TArray<int32, TInlineAllocator<12>> Neighbors;
+		// One link to the first weld per position keeps stacked sheets linear in size.
+		// Use the same signed binding gradients as the original surface edges below.
+		TArray<int32, TInlineAllocator<2>> Mates;
+		if (bHasReference)
+		{
+			for (int32 M = 0; M < Range.Y; ++M)
+			{
+				const FVector3f& X = Cook.CpuSkin.Positions[Data.Members[Range.X + M]];
+				const FUintVector4 Key(Bits(X.X), Bits(X.Y), Bits(X.Z), uint32(Group));
+				const int32 Mate = FirstWeld.FindOrAdd(Key, Weld);
+				if (Mate != Weld) Mates.AddUnique(Mate);
+			}
+		}
 		for (int32 M = 0; M < Range.Y; ++M)
 		{
 			const FIntPoint Ring = Data.CornerRanges[Data.Members[Range.X + M]];
@@ -42,25 +60,25 @@ void BuildProxyConstraints(FChiffonSimulationData& Data, const UChiffonDeformer&
 				for (int32 V : {Pair.X, Pair.Y})
 				{
 					const int32 Other = Data.NormalMapping[V];
-					if (Other > Weld && Data.Particles[Data.RenderToParticle[V]].Y == uint32(Group))
+					if (Other < Weld && !Mates.IsEmpty()) Mates.RemoveSingle(Other); // Already a mesh edge.
+					if (Other != INDEX_NONE && Other != Weld && Data.Particles[Data.RenderToParticle[V]].Y == uint32(Group))
 						Neighbors.AddUnique(Other);
 				}
 			}
 		}
-		// A one-ended constraint checks the bound surface point against capsules.
-		// Contacts on proxy particles alone can miss an entire strand between them.
-		Neighbors.Add(INDEX_NONE);
-		for (int32 Other : Neighbors)
+		auto Vertex = [&](int32 W) { return Data.Members[Data.MemberRanges[W].X]; };
+		enum class EKind { Edge, Tie, Contact, CurvatureLimit, Chord };
+		auto AddConstraint = [&](EKind Kind, int32 Center, int32 B = INDEX_NONE, int32 C = INDEX_NONE, float T = 0.f, float Span = 0.f)
 		{
-			const int32 B = Other == INDEX_NONE ? INDEX_NONE : Data.Members[Data.MemberRanges[Other].X];
-			uint32 Particles[6];
-			float Weights[6] = {};
+			uint32 Particles[9];
+			float Weights[9] = {};
 			int32 Count = 0;
-			for (int32 V : {A, B})
+			for (int32 V : {Center, B, C})
 			{
 				if (V == INDEX_NONE) continue;
 				const FVector4f W = Data.BindingWeights[V];
 				if (W.W <= 0) continue;
+				const float Scale = V == Center ? 1.f : (V == B ? T - 1.f : -T);
 				for (int32 K = 0; K < 3; ++K)
 				{
 					const uint32 P = Data.BindingParticles[V][K];
@@ -68,7 +86,7 @@ void BuildProxyConstraints(FChiffonSimulationData& Data, const UChiffonDeformer&
 					int32 J = 0;
 					while (J < Count && Particles[J] != P) ++J;
 					if (J == Count) Particles[Count++] = P;
-					Weights[J] += V == A ? W[K] : -W[K];
+					Weights[J] += Scale * W[K];
 				}
 			}
 			const uint32 Start = Data.ProxyTerms.Num();
@@ -79,12 +97,75 @@ void BuildProxyConstraints(FChiffonSimulationData& Data, const UChiffonDeformer&
 				++Data.ProxyRanges[Particles[K]].Y;
 			}
 			const uint32 Size = Data.ProxyTerms.Num() - Start;
-			if (!Size) continue;
-			if (B == INDEX_NONE) Contacts.Emplace(A, MAX_uint32, Start, Size);
-			else Data.ProxyEdges.Emplace(A, B, Start, Size);
+			if (!Size) return;
+			// Render indices and positive spans have a clear high bit. ProxyStrain
+			// uses both high bits to identify these constraints in the same pass.
+			constexpr uint32 Flag = 0x80000000u;
+			switch (Kind)
+			{
+			case EKind::Edge: Data.ProxyEdges.Emplace(Center, B, Start, Size); break;
+			case EKind::Tie: Data.ProxyEdges.Emplace(Center, uint32(B) | Flag, Start, Size); break;
+			case EKind::Contact: Contacts.Emplace(Center, MAX_uint32, Start, Size); break;
+			case EKind::CurvatureLimit: Curvature.Emplace(uint32(Center) | Flag, FMath::AsUInt(Span), Start, Size); break;
+			case EKind::Chord: Curvature.Emplace(uint32(Center) | Flag, uint32(B) | Flag, Start, Size); break;
+			}
+		};
+		for (int32 Other : Neighbors) if (Other > Weld) AddConstraint(EKind::Edge, A, Vertex(Other));
+		for (int32 Mate : Mates) AddConstraint(EKind::Tie, A, Vertex(Mate));
+		// A one-ended constraint checks the bound surface point against capsules.
+		AddConstraint(EKind::Contact, A);
+
+		// A distance limit alone allows a straight run to fold in half. Find the
+		// longest nearly straight run through this weld, without crossing a seam.
+		// Bound the quadratic pair search at unusually high-valence vertices.
+		if (!bHasReference || Neighbors.Num() > 32) continue;
+		const auto& Ref = Cook.CpuSkin.Positions;
+		struct FRun
+		{
+			int32 B = INDEX_NONE, C = INDEX_NONE;
+			float Span = 0.f, T = 0.f;
+		};
+		FRun Best, Second;
+		for (int32 I = 0; I < Neighbors.Num(); ++I)
+		{
+			const int32 Left = Vertex(Neighbors[I]);
+			const FVector3f U = Ref[Left] - Ref[A];
+			const float L = U.Size();
+			if (L < 1.e-4f) continue;
+			for (int32 J = I + 1; J < Neighbors.Num(); ++J)
+			{
+				const int32 Right = Vertex(Neighbors[J]);
+				const FVector3f V = Ref[Right] - Ref[A];
+				const float R = V.Size();
+				// Within 22 degrees of straight. Weight unequal lengths by their harmonic mean.
+				if (R > 3.f * L || L > 3.f * R || FVector3f::DotProduct(U, V) > -0.93f * L * R) continue;
+				const float Span = 2.f * L * R / (L + R);
+				if (Span <= Second.Span) continue;
+				Second = {Left, Right, Span, L / (L + R)};
+				if (Second.Span > Best.Span)
+				{
+					const FRun Previous = Best;
+					Best = Second;
+					Second = Previous;
+				}
+			}
 		}
+		if (Best.B == INDEX_NONE) continue;
+		AddConstraint(EKind::CurvatureLimit, A, Best.B, Best.C, Best.T, Best.Span);
+		// A rapidly changing pin mask can collapse the whole run even if its
+		// displacements vary smoothly. Cover a second direction at the transition
+		// only if it does not load either of the same outer vertices twice.
+		auto GuardTransition = [&](const FRun& Run)
+		{
+			if (FMath::Abs(Data.BindingWeights[Run.B].W - Data.BindingWeights[Run.C].W) > 0.05f)
+				AddConstraint(EKind::Chord, Run.B, Run.C);
+		};
+		GuardTransition(Best);
+		if (Second.B != INDEX_NONE && Second.B != Best.B && Second.B != Best.C && Second.C != Best.B && Second.C != Best.C)
+			GuardTransition(Second);
 	}
 	// Group capsule queries together so ordinary edge threads don't run the capsule loop.
+	Data.ProxyEdges.Append(Curvature);
 	Data.ProxyEdges.Append(Contacts);
 	uint32 Cursor = 0;
 	for (auto& Range : Data.ProxyRanges) { Range.X = Cursor; Cursor += Range.Y; }

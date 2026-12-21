@@ -904,15 +904,15 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 #elif CJ_PASS == CJ_PASS_ProxyStrain
 	if (I >= RangeCount) return;
 	uint4 E = ProxyEdges[I];
-	uint P = Mapping[E.x];
+	bool Curvature = (E.x & 0x80000000u) != 0;
+	uint P = Mapping[E.x & 0x7fffffffu];
 	float Slack = GroupData[Meta[P].y].Backstop.w;
 	ProxyDeltas[I] = 0;
 	if (!Active(P) || Slack < 0) return;
 	// xA - xB = skinA - skinB + sum((wA - wB) * particle displacement).
-	// Solve the unilateral distance constraint in particle space, with zero compliance.
+	// Curvature terms use the same sum with a third endpoint and length-weighted gradients.
 	bool Contact = E.y == 0xffffffffu;
 	if (Contact && (CapsuleSweeps == 0 || GroupData[Meta[P].y].Motion.w == 0)) return;
-	float3 A = SkinPositions[E.x].xyz;
 	float3 Edge = 0;
 	float Denom = 0;
 	for (uint K = E.z; K < E.z + E.w; ++K)
@@ -924,6 +924,19 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		Denom += W * W * Offset.w;
 	}
 	if (Denom <= 1.e-8) return;
+	if (Curvature && (E.y & 0x80000000u) == 0)
+	{
+		// Difference from the length-weighted displacement of both neighbors.
+		// A constant translation or a linear motion along a strand needs no correction.
+		float Span = asfloat(E.y);
+		float D = length(Edge);
+		// Ignore small changes of slope so a gently curving run can still swing.
+		float Excess = max(D - 0.045 * Span, 0);
+		float Strength = 2.0 * GroupParams(P).x;
+		ProxyDeltas[I] = float4(Edge * (-Excess / (max(D, 1.e-8) * max(Denom, 0.1))), Strength * Excess / Span);
+		return;
+	}
+	float3 A = SkinPositions[E.x & 0x7fffffffu].xyz;
 	if (Contact)
 	{
 		float Time = lerp(TickStartFrac, TickEndFrac, float(Substep + 1) / GroupParams(P).w);
@@ -934,14 +947,26 @@ void MainCS(uint3 ThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupInde
 		ProxyDeltas[I] = float4(Push / max(Denom, 0.1), length(Push));
 		return;
 	}
-	float3 Base = A - SkinPositions[E.y].xyz;
+	bool Tie = !Curvature && (E.y & 0x80000000u) != 0;
+	float3 Base = A - SkinPositions[E.y & 0x7fffffffu].xyz;
 	float Limit = max(length(Base), 1.e-5) * (1 + Slack);
 	Edge += Base;
 	float L = length(Edge);
+	if (Curvature)
+	{
+		// Only across a pin transition. Give stretch and contact corrections
+		// priority over restoring the distance between the two outer vertices.
+		float Shortfall = max(0.85 * length(Base) - L, 0);
+		float3 Direction = L > 1.e-5 ? Edge / L : Base / max(length(Base), 1.e-5);
+		ProxyDeltas[I] = float4(Direction * Shortfall / max(Denom, 0.1), 0.5 * GroupParams(P).x * Shortfall / Limit);
+		return;
+	}
 	// Keep very short, nearly satisfied edges in the average. A neighboring
 	// coarse correction should not reopen them on the very next sweep.
 	float Excess = max(L - Limit, 0);
-	float Priority = max(Excess, 0.005) / Limit; // 0.05 mm scale, not added to the length limit.
+	// Coincident reference points have no natural length scale. Bound their weight
+	// in the Jacobi average so they cannot suppress all adjacent edge corrections.
+	float Priority = max(Excess, 0.005) / (Tie ? max(Limit, 0.1) : Limit); // 1 mm scale, leaves the limit unchanged.
 	ProxyDeltas[I] = float4(Edge * (-Excess / (max(L, 1.e-8) * Denom)), Priority);
 #elif CJ_PASS == CJ_PASS_ProxyGather
 	if (I >= NumParticles || !Active(I) || InvMass(I) <= 0) return;
