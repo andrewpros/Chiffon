@@ -44,17 +44,25 @@ class ChiffonAuthoringTests(ToolCallTestCase):
         })
         result = unreal.ToolsetRegistry.execute_tool('ToolsetRegistry.AgentSkillToolset', 'ListSkills', '{}')
         self.assertFalse(result.get_editor_property('error'))
-        paths = [path for path in json.loads(result.get_editor_property('value'))['returnValue'] if path.startswith('/Chiffon/')]
-        self.assertEqual(len(paths), 3)
+        descriptions = json.loads(result.get_editor_property('value'))['returnValue']
+        paths = [path for path in descriptions if path.startswith('/Chiffon/')]
+        self.assertTrue(all(descriptions[path].strip() for path in paths))
         result = unreal.ToolsetRegistry.execute_tool('ToolsetRegistry.AgentSkillToolset', 'GetSkills', json.dumps({'SkillPaths': paths}))
         self.assertFalse(result.get_editor_property('error'))
         skills = json.loads(result.get_editor_property('value'))['returnValue']
-        tuning = next(value['instructions'] for key, value in skills.items() if 'Tuning' in key)
-        optimization = next(value['instructions'] for key, value in skills.items() if 'Optimization' in key)
-        self.assertIn('CPUソルバ時間', optimization)
-        self.assertTrue(any('start_inspection' in item['instructions'] for item in skills.values()))
-        for content in ['追従先', '実効範囲', '連続衝突', 'リボン', 'フリル', '完全固定']:
-            self.assertIn(content, tuning)
+        self.assertEqual(set(skills), set(paths))
+        instructions = {path.rsplit('.', 1)[-1]: value['instructions'] for path, value in skills.items()}
+        expected = {
+            'ChiffonTuning': ['追従先', '実効範囲', '連続衝突', 'リボン', 'フリル', '完全固定',
+                              '曲げ剛性の初期値は 0', 'ChiffonInspection', '目視'],
+            'ChiffonInspection': ['18通り', '1 mm', '1.5', '新規交差', '未検査'],
+            'ChiffonOptimization': ['CPUソルバ時間', 'ChiffonInspection', '変更前後', 'ChiffonTuning'],
+        }
+        self.assertCountEqual([path.rsplit('.', 1)[-1] for path in paths], expected)
+        for name, topics in expected.items():
+            for topic in topics:
+                with self.subTest(skill=name, topic=topic):
+                    self.assertIn(topic, instructions[name])
 
     def test_management_through_registry(self):
         a, b = self.add(), self.add()  # Display names are deliberately identical.

@@ -107,15 +107,21 @@ def probe():
         assert {'list_toolsets', 'describe_toolset', 'call_tool'} <= names, names
         assert 'chiffon.tools.ChiffonTools' in meta('list_toolsets', {})
         schema = meta('describe_toolset', {'toolset_name': 'chiffon.tools.ChiffonTools'})
-        for name in ['get_state', 'add_swing', 'duplicate_swing', 'remove_swing', 'move_swing', 'get_diagnostics']:
+        for name in ['get_state', 'add_swing', 'duplicate_swing', 'remove_swing', 'move_swing', 'get_diagnostics',
+                     'start_inspection', 'get_inspection', 'cancel_inspection', 'get_performance']:
             assert name in schema, name
         meta('describe_toolset', {'toolset_name': 'ToolsetRegistry.AgentSkillToolset'})
         skills = call('ListSkills', {}, 'ToolsetRegistry.AgentSkillToolset')
         paths = [path for path in skills if path.startswith('/Chiffon/')]
-        assert len(paths) == 3, paths
+        assert all(skills[path].strip() for path in paths), paths
         details = call('GetSkills', {'SkillPaths': paths}, 'ToolsetRegistry.AgentSkillToolset')
-        assert any('実効範囲' in entry['instructions'] for entry in details.values())
-        assert any('start_inspection' in entry['instructions'] for entry in details.values())
+        assert set(details) == set(paths), paths
+        guides = {path.rsplit('.', 1)[-1]: item['instructions'] for path, item in details.items()}
+        assert set(guides) == {'ChiffonTuning', 'ChiffonInspection', 'ChiffonOptimization'}, paths
+        assert '実効範囲' in guides['ChiffonTuning']
+        assert '18通り' in guides['ChiffonInspection']
+        for name in ['ChiffonTuning', 'ChiffonOptimization']:
+            assert 'ChiffonInspection' in guides[name], name
         if chain_mesh_path:
             suggestions = call('detect_bone_chain_candidates', chain_args)
             assert suggestions

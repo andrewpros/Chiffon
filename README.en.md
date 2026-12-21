@@ -57,11 +57,20 @@ Install https://github.com/ruyo/VRM4U
 2. Enable the MCP plugins (Unreal MCP and All Toolsets) in your project's plugin settings
 3. Prepare a VRM file and ask an AI agent to import it (give the full path)
 4. Ask an AI agent to set up the cloth motion with Chiffon
-5. Done
 
 ```
 Import D:\VRM\MyAvatar.vrm and set up the skirt and hair motion with Chiffon.
 ```
+
+### Choose a skill
+
+| Goal | Skill | Example request |
+| --- | --- | --- |
+| Set up or adjust motion | ChiffonTuning | Fix the crease at the skirt attachment and check walking and running after saving. |
+| Diagnose without editing | ChiffonInspection | Check the hem for initial displacement and leg penetration using only the reference pose and wind. |
+| Compare performance and quality | ChiffonOptimization | Compare frame cost and hair tip motion before and after reducing the particle count. |
+
+Automated inspection runs without animation. Tuning and optimization can repeat the same inspection before and after a change, then check the result visually in motion. See [MCP usage and inspection settings](Content/Python/README.md).
 
 ## Usage (manual)
 
