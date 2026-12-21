@@ -169,6 +169,13 @@ TSharedPtr<FChiffonStaticBuffers> GetChiffonStaticBuffers(FRDGBuilder& GraphBuil
 		Buffers->NormalMapping = Upload(Data->NormalMapping.IsEmpty() ? Data->RenderToParticle : Data->NormalMapping, TEXT("Chiffon.NormalMapping"));
 		Buffers->BindingParticles = Upload(Data->BindingParticles, TEXT("Chiffon.BindingParticles"));
 		Buffers->BindingWeights = Upload(Data->BindingWeights, TEXT("Chiffon.BindingWeights"));
+		if (!Data->ProxyEdges.IsEmpty())
+		{
+			Buffers->ProxyEdges = Upload(Data->ProxyEdges, TEXT("Chiffon.ProxyEdges"));
+			Buffers->ProxyTerms = Upload(Data->ProxyTerms, TEXT("Chiffon.ProxyTerms"));
+			Buffers->ProxyRanges = Upload(Data->ProxyRanges, TEXT("Chiffon.ProxyRanges"));
+			Buffers->ProxyLinks = Upload(Data->ProxyLinks, TEXT("Chiffon.ProxyLinks"));
+		}
 		Buffers->BindingOffsets = Upload(Data->BindingOffsets, TEXT("Chiffon.BindingOffsets"));
 		Buffers->ParticleSkinVertices = Upload(Data->ParticleSkinVertices, TEXT("Chiffon.ParticleSkinVertices"));
 		Buffers->ParticleSkinWeights = Upload(Data->ParticleSkinWeights, TEXT("Chiffon.ParticleSkinWeights"));

@@ -9,6 +9,98 @@ DEFINE_LOG_CATEGORY_STATIC(LogChiffonInstanceData, Log, All);
 
 namespace
 {
+// Reconstruct the original surface constraints from cached welds and bindings once per LOD.
+// Each endpoint follows up to three particles. Shared particles must have a single gradient.
+void BuildProxyConstraints(FChiffonSimulationData& Data, const UChiffonDeformer& Deformer, const FChiffonCookedData& Cook)
+{
+	if (Data.BindingParticles.IsEmpty() || Data.CornerRanges.IsEmpty()) return;
+	TArray<int32> Removed;
+	Removed.SetNumZeroed(Data.NumGroups);
+	for (const auto& Particle : Data.Particles) --Removed[Particle.Y];
+	for (const FIntPoint& Range : Data.MemberRanges)
+	{
+		if (!Range.Y) continue;
+		const int32 P = Data.RenderToParticle[Data.Members[Range.X]];
+		++Removed[Data.Particles[P].Y];
+	}
+	Data.ProxyRanges.SetNumZeroed(Data.Particles.Num());
+	TArray<FChiffonUInt4> Contacts;
+	for (int32 Weld = 0; Weld < Data.MemberRanges.Num(); ++Weld)
+	{
+		const FIntPoint Range = Data.MemberRanges[Weld];
+		if (!Range.Y) continue;
+		const int32 A = Data.Members[Range.X];
+		const int32 Group = Data.Particles[Data.RenderToParticle[A]].Y;
+		if (Removed[Group] <= 0 || Deformer.Settings[Group]->Mode != EChiffonCardMode::Simulate) continue;
+		TArray<int32, TInlineAllocator<12>> Neighbors;
+		for (int32 M = 0; M < Range.Y; ++M)
+		{
+			const FIntPoint Ring = Data.CornerRanges[Data.Members[Range.X + M]];
+			for (int32 C = 0; C < Ring.Y; ++C)
+			{
+				const FIntPoint Pair = Data.Corners[Ring.X + C];
+				for (int32 V : {Pair.X, Pair.Y})
+				{
+					const int32 Other = Data.NormalMapping[V];
+					if (Other > Weld && Data.Particles[Data.RenderToParticle[V]].Y == uint32(Group))
+						Neighbors.AddUnique(Other);
+				}
+			}
+		}
+		// A one-ended constraint checks the bound surface point against capsules.
+		// Contacts on proxy particles alone can miss an entire strand between them.
+		Neighbors.Add(INDEX_NONE);
+		for (int32 Other : Neighbors)
+		{
+			const int32 B = Other == INDEX_NONE ? INDEX_NONE : Data.Members[Data.MemberRanges[Other].X];
+			uint32 Particles[6];
+			float Weights[6] = {};
+			int32 Count = 0;
+			for (int32 V : {A, B})
+			{
+				if (V == INDEX_NONE) continue;
+				const FVector4f W = Data.BindingWeights[V];
+				if (W.W <= 0) continue;
+				for (int32 K = 0; K < 3; ++K)
+				{
+					const uint32 P = Data.BindingParticles[V][K];
+					if (W[K] == 0 || Cook.Particles[P].Mask <= 0) continue;
+					int32 J = 0;
+					while (J < Count && Particles[J] != P) ++J;
+					if (J == Count) Particles[Count++] = P;
+					Weights[J] += V == A ? W[K] : -W[K];
+				}
+			}
+			const uint32 Start = Data.ProxyTerms.Num();
+			for (int32 K = 0; K < Count; ++K)
+			{
+				if (FMath::Abs(Weights[K]) < 1.e-6f) continue;
+				Data.ProxyTerms.Emplace(Particles[K], FMath::AsUInt(Weights[K]));
+				++Data.ProxyRanges[Particles[K]].Y;
+			}
+			const uint32 Size = Data.ProxyTerms.Num() - Start;
+			if (!Size) continue;
+			if (B == INDEX_NONE) Contacts.Emplace(A, MAX_uint32, Start, Size);
+			else Data.ProxyEdges.Emplace(A, B, Start, Size);
+		}
+	}
+	// Group capsule queries together so ordinary edge threads don't run the capsule loop.
+	Data.ProxyEdges.Append(Contacts);
+	uint32 Cursor = 0;
+	for (auto& Range : Data.ProxyRanges) { Range.X = Cursor; Cursor += Range.Y; }
+	Data.ProxyLinks.SetNumUninitialized(Cursor);
+	for (int32 E = 0; E < Data.ProxyEdges.Num(); ++E)
+	{
+		const auto& Edge = Data.ProxyEdges[E];
+		for (uint32 K = Edge.Z; K < Edge.Z + Edge.W; ++K)
+		{
+			const auto& Term = Data.ProxyTerms[K];
+			Data.ProxyLinks[Data.ProxyRanges[Term.X].X++] = FUintVector2(E, Term.Y);
+		}
+	}
+	for (auto& Range : Data.ProxyRanges) Range.X -= Range.Y;
+}
+
 TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonDeformer& Deformer, const UChiffonCookCache& Cache)
 {
 	const FChiffonCookedData& Cook = Cache.Data;
@@ -354,6 +446,7 @@ TSharedPtr<FChiffonSimulationData, ESPMode::ThreadSafe> Snapshot(const UChiffonD
 	if (!AddColors(Cook.DistanceColorOffsets, 0, Cook.Distances.Num())) return nullptr;
 	Out->NumDistanceColors = Out->ColorRanges.Num();
 	if (!AddColors(Cook.BendColorOffsets, Cook.Distances.Num(), Cook.Bends.Num())) return nullptr;
+	BuildProxyConstraints(*Out, Deformer, Cook);
 	return Out;
 }
 }
